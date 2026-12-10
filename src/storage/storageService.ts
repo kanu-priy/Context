@@ -1,0 +1,210 @@
+import { ContextStore } from '../app/types';
+import {
+  clearContextIndexedDb,
+  requestPersistentStorage,
+  syncHeavyStateToIndexedDb
+} from './indexedDbClient';
+import {
+  buildExportEnvelope,
+  createEmptyStore,
+  migrateAndValidateStore
+} from './schema';
+
+const STORAGE_KEY = 'context_store_v1';
+const PALETTE_CACHE_KEY = 'context_theme_palette_v1';
+const MODE_CACHE_KEY = 'context_theme_mode_v1';
+const SYNC_CHANNEL_NAME = 'context-db-sync';
+
+export class StorageUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StorageUnavailableError';
+  }
+}
+
+export function hasChromeStorage(): boolean {
+  return (
+    typeof chrome !== 'undefined' &&
+    Boolean(chrome.storage) &&
+    Boolean(chrome.storage.local)
+  );
+}
+
+export function cacheThemeForBoot(palette: string, mode: string) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PALETTE_CACHE_KEY, palette);
+      window.localStorage.setItem(MODE_CACHE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage cache errors inside restricted contexts
+  }
+}
+
+export function broadcastStoreSync(reason = 'store_updated') {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      ch.postMessage({ type: reason, at: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // BroadcastChannel unavailable in older/worker environments
+  }
+}
+
+export function subscribeStoreSync(onSync: () => void): () => void {
+  let ch: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      ch.onmessage = () => onSync();
+    }
+  } catch {
+    ch = null;
+  }
+
+  const handleChromeChange = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    areaName: string
+  ) => {
+    if (areaName === 'local' && STORAGE_KEY in changes) {
+      onSync();
+    }
+  };
+
+  if (hasChromeStorage() && chrome.storage.onChanged?.addListener) {
+    chrome.storage.onChanged.addListener(handleChromeChange);
+  }
+
+  return () => {
+    ch?.close();
+    if (hasChromeStorage() && chrome.storage.onChanged?.removeListener) {
+      chrome.storage.onChanged.removeListener(handleChromeChange);
+    }
+  };
+}
+
+/**
+ * Reads the Context store from chrome.storage.local (or localStorage in preview mode).
+ * Runs schema validation and migration on every load, and requests persistent IndexedDB grant.
+ */
+export async function loadStore(): Promise<ContextStore> {
+  void requestPersistentStorage();
+
+  if (hasChromeStorage()) {
+    try {
+      const result = await chrome.storage.local.get(STORAGE_KEY);
+      if (chrome.runtime?.lastError) {
+        throw new StorageUnavailableError(chrome.runtime.lastError.message || 'Chrome storage read error.');
+      }
+      if (!result || !(STORAGE_KEY in result)) {
+        return createEmptyStore();
+      }
+      const migrated = migrateAndValidateStore(result[STORAGE_KEY]);
+      cacheThemeForBoot(migrated.settings.themePalette, migrated.settings.theme);
+      return migrated;
+    } catch (err) {
+      if (err instanceof StorageUnavailableError) throw err;
+      throw new StorageUnavailableError(
+        err instanceof Error ? err.message : 'Unable to read local extension storage.'
+      );
+    }
+  }
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createEmptyStore();
+    const migrated = migrateAndValidateStore(JSON.parse(raw));
+    cacheThemeForBoot(migrated.settings.themePalette, migrated.settings.theme);
+    return migrated;
+  } catch (err) {
+    throw new StorageUnavailableError(
+      err instanceof Error ? err.message : 'Browser localStorage is unavailable.'
+    );
+  }
+}
+
+/**
+ * Serializes writes through a promise chain and mirrors heavy datasets atomically to IndexedDB.
+ */
+let writeQueue: Promise<void> = Promise.resolve();
+
+export async function saveStore(store: ContextStore): Promise<ContextStore> {
+  const validated = migrateAndValidateStore(store);
+  cacheThemeForBoot(validated.settings.themePalette, validated.settings.theme);
+
+  const runWrite = async () => {
+    if (hasChromeStorage()) {
+      try {
+        await chrome.storage.local.set({ [STORAGE_KEY]: validated });
+        if (chrome.runtime?.lastError) {
+          throw new StorageUnavailableError(chrome.runtime.lastError.message || 'Chrome storage write error.');
+        }
+      } catch (err) {
+        if (err instanceof StorageUnavailableError) throw err;
+        throw new StorageUnavailableError(
+          err instanceof Error ? err.message : 'Unable to write to local extension storage.'
+        );
+      }
+    } else {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(validated));
+      } catch (err) {
+        throw new StorageUnavailableError(
+          err instanceof Error ? err.message : 'Unable to write to browser localStorage.'
+        );
+      }
+    }
+
+    await syncHeavyStateToIndexedDb(validated);
+    broadcastStoreSync();
+  };
+
+  const next = writeQueue.then(runWrite, runWrite);
+  writeQueue = next.catch(() => {});
+  await next;
+  return validated;
+}
+
+export async function clearAllLocalData(): Promise<ContextStore> {
+  const empty = createEmptyStore();
+  cacheThemeForBoot(empty.settings.themePalette, empty.settings.theme);
+  if (hasChromeStorage()) {
+    await chrome.storage.local.remove(STORAGE_KEY);
+    const storageSession = (chrome.storage as unknown as { session?: chrome.storage.StorageArea }).session;
+    if (storageSession?.clear) {
+      await storageSession.clear().catch(() => {});
+    }
+  } else {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore if unavailable
+    }
+  }
+  await clearContextIndexedDb();
+  broadcastStoreSync('store_wiped');
+  return empty;
+}
+
+export async function getStorageUsageBytes(): Promise<number | null> {
+  if (hasChromeStorage() && typeof chrome.storage.local.getBytesInUse === 'function') {
+    try {
+      return await chrome.storage.local.getBytesInUse(STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw ? new Blob([raw]).size : 0;
+  } catch {
+    return null;
+  }
+}
+
+export function exportStoreToJson(store: ContextStore): string {
+  const envelope = buildExportEnvelope(store);
+  return JSON.stringify(envelope, null, 2);
+}

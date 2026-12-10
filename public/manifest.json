@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Context — Browser Workspaces & Recovery",
+  "short_name": "Context",
+  "version": "1.0.0",
+  "description": "Come back to your work, not just your tabs. Automatically organises open tabs, preserves your notes, and restores workspaces locally.",
+  "incognito": "spanning",
+  "permissions": [
+    "tabs",
+    "storage",
+    "unlimitedStorage",
+    "sidePanel",
+    "tabGroups",
+    "alarms"
+  ],
+  "action": {
+    "default_title": "Context",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Open Context Popup"
+    },
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+L",
+        "mac": "Command+Shift+L"
+      },
+      "description": "Open Context Side Panel"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}

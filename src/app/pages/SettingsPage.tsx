@@ -1,0 +1,452 @@
+import React, { useRef, useState } from 'react';
+import { Check, Download, Plus, Shield, Trash2, Upload, X } from 'lucide-react';
+import { MotionMode, RestoreMode, ThemeMode, ThemePalette } from '../types';
+import { useContextApp } from '../hooks/useContextApp';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+
+const THEME_SHOWCASE: Array<{
+  id: ThemePalette;
+  title: string;
+  subtitle: string;
+  lightCanvas: string;
+  lightAccent: string;
+  darkCanvas: string;
+  darkAccent: string;
+}> = [
+  {
+    id: 'studio',
+    title: 'Studio',
+    subtitle: 'Warm architectural paper & forest ink',
+    lightCanvas: '#F7F5F0',
+    lightAccent: '#2B684E',
+    darkCanvas: '#131513',
+    darkAccent: '#58B388'
+  },
+  {
+    id: 'orbit',
+    title: 'Orbit',
+    subtitle: 'Spatial observatory slate & cobalt meridian',
+    lightCanvas: '#F3F6FA',
+    lightAccent: '#2558D9',
+    darkCanvas: '#0C111A',
+    darkAccent: '#6093FF'
+  },
+  {
+    id: 'greenhouse',
+    title: 'Greenhouse',
+    subtitle: 'Botanical sage linen & terracotta clay',
+    lightCanvas: '#F4F7F2',
+    lightAccent: '#2D6E4E',
+    darkCanvas: '#101712',
+    darkAccent: '#64C292'
+  },
+  {
+    id: 'archive',
+    title: 'Archive',
+    subtitle: 'Editorial cream parchment & vermilion seal',
+    lightCanvas: '#FAF6EE',
+    lightAccent: '#9E2F23',
+    darkCanvas: '#161310',
+    darkAccent: '#E56B5B'
+  }
+];
+
+export const SettingsPage: React.FC = () => {
+  const {
+    store,
+    resolvedTheme,
+    storageBytes,
+    runtimeMode,
+    incognitoAllowed,
+    updateSettings,
+    excludeDomain,
+    unexcludeDomain,
+    exportData,
+    importData,
+    wipeAllData,
+    showToast
+  } = useContextApp();
+
+  const [confirmWipeOpen, setConfirmWipeOpen] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [domainInput, setDomainInput] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExport = () => {
+    const json = exportData();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `context-workspaces-${dateStamp}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported workspace backup');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportError(null);
+    const text = await file.text();
+    const res = await importData(text, 'merge');
+    if (!res.ok) {
+      setImportError(res.error || 'Could not import backup file.');
+    }
+  };
+
+  const handleAddExcludedDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!domainInput.trim()) return;
+    await excludeDomain(domainInput);
+    setDomainInput('');
+  };
+
+  const formattedStorage =
+    storageBytes !== null ? `${(storageBytes / 1024).toFixed(1)} KB` : 'Unavailable';
+
+  return (
+    <div className="page-container">
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">Settings &amp; Themes</h1>
+          <p className="page-subtitle">
+            Studio themes, motion feel, automatic browser discovery, incognito privacy, and local backups.
+          </p>
+        </div>
+      </header>
+
+      <h2 className="section-label">Appearance &amp; Theme Studio</h2>
+      <div className="settings-group" style={{ padding: 16 }}>
+        <div className="theme-showcase-grid" style={{ marginBottom: 16 }}>
+          {THEME_SHOWCASE.map((item) => {
+            const active = store.settings.themePalette === item.id;
+            const canvas = resolvedTheme === 'dark' ? item.darkCanvas : item.lightCanvas;
+            const accent = resolvedTheme === 'dark' ? item.darkAccent : item.lightAccent;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`theme-swatch-card ${active ? 'active' : ''}`}
+                onClick={() => void updateSettings({ themePalette: item.id })}
+              >
+                <div className="theme-swatch-preview" style={{ background: canvas }}>
+                  <span style={{ width: 22, height: 8, borderRadius: 99, background: accent }} />
+                  {active && <Check size={14} color={accent} />}
+                </div>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>{item.title}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                    {item.subtitle}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="settings-row" style={{ paddingLeft: 0, paddingRight: 0 }}>
+          <div>
+            <div className="settings-row-title">Theme polarity</div>
+            <p className="settings-row-desc">
+              Choose Light, Dark, or follow your operating system preference automatically.
+            </p>
+          </div>
+          <select
+            className="select"
+            value={store.settings.theme}
+            onChange={(e) => void updateSettings({ theme: e.target.value as ThemeMode })}
+            aria-label="Theme"
+          >
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="system">System auto</option>
+          </select>
+        </div>
+
+        <div className="settings-row" style={{ paddingLeft: 0, paddingRight: 0, borderBottom: 'none' }}>
+          <div>
+            <div className="settings-row-title">Motion intensity</div>
+            <p className="settings-row-desc">
+              Physics-based transitions and smooth cluster layout glides. Respects reduced motion automatically.
+            </p>
+          </div>
+          <select
+            className="select"
+            value={store.settings.motionMode}
+            onChange={(e) => void updateSettings({ motionMode: e.target.value as MotionMode })}
+            aria-label="Motion intensity"
+          >
+            <option value="system">Match system</option>
+            <option value="full">Full studio physics</option>
+            <option value="reduced">Reduced motion</option>
+          </select>
+        </div>
+      </div>
+
+      <h2 className="section-label">Automatic discovery &amp; privacy</h2>
+      <div className="settings-group">
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Pause live browser discovery</div>
+            <p className="settings-row-desc">
+              Stops listening to open-tab changes until resumed. Never reads webpage content or browsing history.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            className="tab-checkbox"
+            checked={store.settings.discoveryPaused}
+            onChange={(e) => void updateSettings({ discoveryPaused: e.target.checked })}
+            aria-label="Pause live browser discovery"
+          />
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Include Incognito tabs (opt-in)</div>
+            <p className="settings-row-desc">
+              {incognitoAllowed === false
+                ? 'Off in Chrome extensions settings. Even when enabled in Chrome, Context ignores Incognito unless you opt in here.'
+                : 'Off by default. Incognito tabs remain memory-only in Live Desk and are never recorded in crash recovery.'}
+            </p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="badge">
+              {incognitoAllowed === true ? 'Chrome Allowed' : incognitoAllowed === false ? 'Chrome Disabled' : 'Extension only'}
+            </span>
+            <input
+              type="checkbox"
+              className="tab-checkbox"
+              checked={store.settings.incognitoOptIn}
+              onChange={(e) => void updateSettings({ incognitoOptIn: e.target.checked })}
+              aria-label="Include Incognito tabs"
+            />
+          </div>
+        </div>
+
+        <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div className="settings-row-title">Excluded domains</div>
+              <p className="settings-row-desc">
+                Domains listed here are kept out of automatic topic grouping.
+              </p>
+            </div>
+            <form onSubmit={handleAddExcludedDomain} style={{ display: 'flex', gap: 6 }}>
+              <input
+                type="text"
+                className="input"
+                style={{ width: 190, padding: '6px 10px', fontSize: 12.5 }}
+                placeholder="e.g., mail.google.com"
+                value={domainInput}
+                onChange={(e) => setDomainInput(e.target.value)}
+                aria-label="Domain to exclude"
+              />
+              <button type="submit" className="btn btn-sm">
+                <Plus size={13} />
+                Exclude
+              </button>
+            </form>
+          </div>
+
+          {store.settings.excludedDomains.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+              {store.settings.excludedDomains.map((dom) => (
+                <span key={dom} className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span>{dom}</span>
+                  <button
+                    type="button"
+                    onClick={() => void unexcludeDomain(dom)}
+                    aria-label={`Remove ${dom} from excluded domains`}
+                    style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', display: 'inline-flex' }}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <h2 className="section-label">Workspace restoration &amp; checkpoints</h2>
+      <div className="settings-group">
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Where to open resumed tabs</div>
+            <p className="settings-row-desc">
+              Opening a dedicated new window keeps unrelated tasks separate and untouched.
+            </p>
+          </div>
+          <select
+            className="select"
+            value={store.settings.restoreMode}
+            onChange={(e) => void updateSettings({ restoreMode: e.target.value as RestoreMode })}
+            aria-label="Restore window mode"
+          >
+            <option value="new-window">New browser window</option>
+            <option value="current-window">Current window</option>
+          </select>
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Skip tabs already open in Chrome</div>
+            <p className="settings-row-desc">
+              Avoids opening duplicate copies of URLs already open when resuming a workspace.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            className="tab-checkbox"
+            checked={store.settings.skipAlreadyOpenTabs}
+            onChange={(e) => void updateSettings({ skipAlreadyOpenTabs: e.target.checked })}
+            aria-label="Skip tabs already open in Chrome"
+          />
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Automatic checkpoints before workspace edits</div>
+            <p className="settings-row-desc">
+              Saves a lightweight historical snapshot whenever you update workspace notes or restore an earlier checkpoint.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            className="tab-checkbox"
+            checked={store.settings.autoCheckpoints}
+            onChange={(e) => void updateSettings({ autoCheckpoints: e.target.checked })}
+            aria-label="Automatic checkpoints before workspace edits"
+          />
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Confirm before deleting a workspace</div>
+            <p className="settings-row-desc">
+              Show a confirmation prompt before moving a saved workspace into Recovery.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            className="tab-checkbox"
+            checked={store.settings.confirmBeforeDelete}
+            onChange={(e) => void updateSettings({ confirmBeforeDelete: e.target.checked })}
+            aria-label="Confirm before deleting a workspace"
+          />
+        </div>
+      </div>
+
+      <h2 className="section-label">Local storage &amp; backups</h2>
+      {importError && (
+        <div className="banner banner-danger" role="alert">
+          {importError}
+        </div>
+      )}
+      <div className="settings-group">
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Shield size={14} color="var(--accent)" />
+              <span>Local-only IndexedDB + extension storage</span>
+            </div>
+            <p className="settings-row-desc">
+              {runtimeMode === 'extension'
+                ? `Stored inside Chrome local extension storage & ContextVaultDB (${formattedStorage} across ${store.workspaces.length} workspace(s)). Zero remote servers.`
+                : `Running in web preview using localStorage & IndexedDB (${formattedStorage} across ${store.workspaces.length} workspace(s)).`}
+            </p>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Export workspace backup</div>
+            <p className="settings-row-desc">
+              Download all saved workspaces, threads, checkpoints, group rules, and notes as JSON.
+            </p>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={handleExport}>
+            <Download size={14} />
+            Export JSON
+          </button>
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Import backup</div>
+            <p className="settings-row-desc">
+              Restore workspaces and group preferences from a previously exported Context JSON backup file.
+            </p>
+          </div>
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleImportFile(e)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} />
+              Import JSON
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Delete all local data</div>
+            <p className="settings-row-desc">
+              Permanently erase all saved workspaces, checkpoints, recovery snapshots, and group rules stored on this device.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            disabled={
+              store.workspaces.length === 0 &&
+              store.groupCorrections.lockedGroups.length === 0 &&
+              store.recoveryRecords.length === 0
+            }
+            onClick={() => setConfirmWipeOpen(true)}
+          >
+            <Trash2 size={14} />
+            Delete all data
+          </button>
+        </div>
+      </div>
+
+      <h2 className="section-label">About</h2>
+      <div className="settings-group">
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Context v1.0.0</div>
+            <p className="settings-row-desc">
+              Come back to your work, not just your tabs. Schema v{store.schemaVersion} · Manifest V3 · Zero Accounts.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmWipeOpen}
+        title="Delete all local workspaces?"
+        description="This permanently removes every saved workspace, thread, checkpoint, recovery record, and group preference stored on this device."
+        confirmLabel="Delete everything"
+        onConfirm={() => {
+          setConfirmWipeOpen(false);
+          void wipeAllData();
+        }}
+        onCancel={() => setConfirmWipeOpen(false)}
+      />
+    </div>
+  );
+};

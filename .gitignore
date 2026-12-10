@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & distribution artifacts
+dist/
+*.zip
+.vite/
+
+# Test & coverage outputs
+coverage/
+test-results/
+playwright-report/
+
+# Environment & local overrides
+.env
+.env.*
+*.local
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.log
