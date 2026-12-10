@@ -3,6 +3,7 @@ import { LiveTab, Workspace } from '../app/types';
 import { classifyLiveTabs } from '../grouping/similarity';
 import { computeWorkspaceDrift, extractDevEntityKeys } from '../workspace/driftDetector';
 import { executeJournaledRestore } from '../workspace/restoreService';
+import { formatWorkspaceBriefMarkdown } from '../workspace/workspaceService';
 import { clearChromeMock, installChromeMock } from './setup';
 
 afterEach(() => {
@@ -180,5 +181,34 @@ describe('Cross-Window Dev Entity Intelligence, Live Drift & Re-Assembly', () =>
       pinned: false,
       active: false
     });
+  });
+
+  it('formats a clean shareable Markdown Resumption Brief with threads and reviewed progress', () => {
+    const ws: Workspace = {
+      id: 'ws-md',
+      name: 'ENG-412 Webhook Retry',
+      status: 'paused',
+      contextNote: 'Verified idempotency key mismatch on retry handler',
+      nextStep: 'Add integration test covering 409 conflict path',
+      threads: [
+        { id: 'th-1', name: 'Specs & Docs', tabIds: ['t1'] }
+      ],
+      tabs: [
+        { id: 't1', title: 'Stripe Webhooks', url: 'https://stripe.com/docs/webhooks', position: 0, pinned: false, done: true, threadId: 'th-1' },
+        { id: 't2', title: 'PR #88', url: 'https://github.com/acme/payments/pull/88', position: 1, pinned: true, done: false }
+      ],
+      createdAt: 1000,
+      updatedAt: 2000
+    };
+
+    const md = formatWorkspaceBriefMarkdown(ws);
+    expect(md).toContain('# ENG-412 Webhook Retry');
+    expect(md).toContain('1/2 reviewed');
+    expect(md).toContain('## Where I left off');
+    expect(md).toContain('## Next step');
+    expect(md).toContain('### Specs & Docs');
+    expect(md).toContain('- [x] [Stripe Webhooks](https://stripe.com/docs/webhooks)');
+    expect(md).toContain('### General');
+    expect(md).toContain('- [ ] [PR #88](https://github.com/acme/payments/pull/88)');
   });
 });

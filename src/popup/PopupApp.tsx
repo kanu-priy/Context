@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Lock, Moon, PanelRight, Play, Sparkles, Sun } from 'lucide-react';
 import { ContextStore, LiveTab, Workspace } from '../app/types';
 import {
+  closeSpecificLiveTabs,
   isChromeExtensionContext,
   openFullWorkspaceApp,
   openSidePanelForActiveWindow,
@@ -31,6 +32,7 @@ export const PopupApp: React.FC = () => {
   const [quickName, setQuickName] = useState('');
   const [quickNote, setQuickNote] = useState('');
   const [quickNext, setQuickNext] = useState('');
+  const [quickParkAndClose, setQuickParkAndClose] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -97,6 +99,7 @@ export const PopupApp: React.FC = () => {
     setQuickName(topSuggestion?.suggestedName ?? '');
     setQuickNote('');
     setQuickNext('');
+    setQuickParkAndClose(false);
     setQuickSaveOpen(true);
   };
 
@@ -116,9 +119,25 @@ export const PopupApp: React.FC = () => {
       const updated = addWorkspaceToStore(store, ws);
       const saved = await saveStore(updated);
       setStore(saved);
+
+      let closedCount = 0;
+      if (quickParkAndClose) {
+        closedCount = await closeSpecificLiveTabs(targetTabs);
+        if (closedCount > 0) {
+          const remainingTabs = liveTabs.filter(
+            (lt) => !targetTabs.some((tt) => tt.chromeTabId !== undefined && tt.chromeTabId === lt.chromeTabId)
+          );
+          setLiveTabs(remainingTabs);
+        }
+      }
+
       setQuickSaveOpen(false);
       setActiveTab('workspaces');
-      setStatusMsg(`Saved "${ws.name}" (${ws.tabs.length} tabs)`);
+      setStatusMsg(
+        closedCount > 0
+          ? `Parked "${ws.name}" (${ws.tabs.length} tabs, closed ${closedCount} open tab${closedCount === 1 ? '' : 's'})`
+          : `Saved "${ws.name}" (${ws.tabs.length} tabs)`
+      );
     } finally {
       setSaving(false);
     }
@@ -280,6 +299,14 @@ export const PopupApp: React.FC = () => {
                 value={quickNext}
                 onChange={(e) => setQuickNext(e.target.value)}
               />
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={quickParkAndClose}
+                  onChange={(e) => setQuickParkAndClose(e.target.checked)}
+                />
+                <span>Park &amp; close only these tabs after saving</span>
+              </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 2 }}>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setQuickSaveOpen(false)}>
                   Cancel

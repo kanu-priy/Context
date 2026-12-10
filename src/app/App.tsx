@@ -77,6 +77,8 @@ const ContextShell: React.FC = () => {
       <MotionConfig reducedMotion={motionReducedPref}>
         <LandingPage
           theme={resolvedTheme}
+          palette={store.settings.themePalette}
+          onSelectPalette={(p) => void updateSettings({ themePalette: p })}
           onToggleTheme={toggleTheme}
           onEnterApp={(targetView) => {
             if (targetView) setActiveNav(targetView);

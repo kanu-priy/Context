@@ -1,20 +1,20 @@
 # Context
 
 > **Come back to your work, not just your tabs.**  
-> A local-first Chrome Extension (Manifest V3) for preserving and resuming unfinished browser tasks.
+> A local-first Chrome Extension (Manifest V3) for discovering cross-window browser tasks, tracking live drift, preserving intent notes, and resuming work safely.
 
 ---
 
 ## Product Overview
 
-Most tab managers optimize for *dumping links* or *saving RAM*. When you return to a list of saved URLs days later, you still lose minutes reconstructing why each page was open, what you finished, and what you intended to do next.
+Most tab managers optimize for *dumping links* or *saving RAM*. When you return to a list of saved URLs days later, you still lose minutes reconstructing why each page was open, what you finished, and what you intended to do next—especially when related tabs leaked across multiple browser windows.
 
-**Context** focuses strictly on the **pause-and-resume loop** of unfinished browser work:
+**Context** focuses on **cross-window task continuity & drift reconciliation**:
 
-1. **Identify related tabs:** Transparent, deterministic rules highlight open tabs belonging to the same task—and explain *why*—without automatically moving or closing anything.
-2. **Save as a workspace:** Capture selected tabs with two focused human notes: **Where I left off** and **Next step**.
-3. **Resume reliably:** Reopen saved tabs in order (preserving pinned state) into a clean dedicated window without touching unrelated windows, and report any invalid or failed URLs individually.
-4. **Local-first privacy:** Data lives in `chrome.storage.local`. Zero accounts, zero remote servers, zero content scripts, zero New Tab page hijacking.
+1. **Automatic cross-window discovery & clustering:** Transparent, deterministic rules (`similarity.ts` + `driftDetector.ts`) discover open tabs across all Chrome windows, cluster related work with plain-language explanations, keep ambiguous tabs visible in **Unsorted**, and learn from user locks, renames, merges, splits, and reassignments.
+2. **Intent-first workspaces & threads:** Capture selected tabs, single groups, or entire sessions alongside focused prompts (**Where I left off** and **Next step**), organize groups into **Threads**, view **Context Map** relationships, or export a **Markdown Brief**.
+3. **Journaled Resume & Re-Assembly:** Pre-flight inspection detects exact/possible live duplicates across open windows, supports **Separate copies**, **Skip already open**, or **Re-assemble into one window**, restores pinned state and Chrome native tab groups on demand, and persists `RestoreRun` journals so interrupted restores can recover cleanly.
+4. **Checkpoints, Crash Guard & Local Recovery:** Immutable checkpoints with diff views, rolling MV3 `chrome.alarms` crash snapshots, 30-day soft-delete undo, JSON backup export/import, IndexedDB + `chrome.storage.local` storage. Zero accounts, zero remote servers, zero webpage content scraping, zero New Tab hijacking.
 
 ---
 
@@ -22,37 +22,48 @@ Most tab managers optimize for *dumping links* or *saving RAM*. When you return 
 
 ```text
 docs/
-  01-competitor-research.md          # Market & competitor analysis (Dec 2026)
+  01-competitor-research.md          # Market & competitor audit
   02-positioning-and-differentiation.md
-  03-mvp-spec-and-design-system.md   # Schema, grouping rules, UI tokens & validation plan
+  03-mvp-spec-and-design-system.md
+  04-final-product-architecture.md   # Surfaces, IA, functional & data architecture
+  05-automatic-intelligence-specification.md
+  06-complete-ux-ui-design.md        # 4 Studio themes, Light/Dark modes, screen specs, motion
+  07-engineering-implementation-plan.md
+  08-qa-and-validation-plan.md
+  09-context-final-product-spec.md
+  10-strategic-differentiation-review.md
+  11-resume-task-interaction.md
+  12-built-audit-and-roadmap.md      # Deep audit of built state & future AI/UX roadmap
 public/
-  manifest.json                      # Chrome Extension Manifest V3
-  icons/                             # Generated PNG/SVG extension icons
+  manifest.json                      # Chrome Extension Manifest V3 (tabs, storage, sidePanel, tabGroups, alarms, commands)
+  theme-boot.js                      # Zero-flash initial theme palette/polarity boot
+  icons/                             # Generated PNG & SVG extension icons
 scripts/
   generate-icons.mjs                 # Deterministic PNG icon generator
 src/
-  background/index.ts                # Stateless MV3 service worker (install onboarding + restore routing)
+  background/index.ts                # MV3 service worker (debounced tab events, rolling crash guard, commands)
   browser/
-    chromeClient.ts                  # Safe wrapper over chrome.tabs, chrome.windows, chrome.permissions
-    demoData.ts                      # Preview-mode simulated tabs (only outside Chrome extension runtime)
-  storage/
-    schema.ts                        # Versioned schema (v1), runtime validation, migration, JSON export/import
-    storageService.ts                # Serialized chrome.storage.local + localStorage preview adapter
+    chromeClient.ts                  # Safe wrappers over chrome.tabs, chrome.windows, chrome.tabGroups, sidePanel
+    demoData.ts                      # Simulated preview tabs (strictly labeled outside extension runtime)
+    inventoryStore.ts                # Incremental live tab event reconciliation
   grouping/
-    similarity.ts                    # Transparent deterministic multi-signal grouping + duplicate detection
+    similarity.ts                    # Deterministic multi-signal grouping, explanations, locks & corrections
   workspace/
-    workspaceService.ts              # Immutable workspace & tab CRUD operations
-    restoreService.ts                # Non-destructive, failure-resilient tab restoration
+    workspaceService.ts              # Workspaces, Threads, Checkpoints, Markdown brief export, Activity log
+    driftDetector.ts                 # Cross-window dev entity extraction & live-vs-saved drift detection
+    checkpointDiff.ts                # Added/removed/notes checkpoint comparison
+    restoreService.ts                # Preflight inspection & durable journaled restoration engine
+  storage/
+    schema.ts                        # Versioned schema (v2), runtime validation, migrations, JSON export/import
+    storageService.ts                # Serialized chrome.storage.local + localStorage fallback
+    indexedDbClient.ts               # ContextVaultDB local IndexedDB mirror
   utils/
-    id.ts, time.ts, url.ts           # UUIDs, relative timestamps, URL safety validation & canonicalization
-  app/
-    components/                      # Sidebar, TabRow, SuggestionBanner, Modals, RestoreBanner, EmptyState
-    pages/                           # Onboarding, CurrentTabs, Workspaces, WorkspaceDetail, Settings
-    hooks/useContextApp.tsx          # Central state provider
-    styles/tokens.css, global.css    # Light-first editorial design system + dark mode
-  popup/
-    PopupApp.tsx, popup.css          # Compact 360px toolbar popup (quick save & quick resume)
-  test/                              # Vitest + React Testing Library suites
+    id.ts, time.ts, url.ts           # UUIDs, timestamps, URL safety validation & canonicalization
+  app/                               # Full Workspace App (index.html) + 4 Studio palettes (Light & Dark)
+  popup/                             # Compact 360px toolbar popup (Ctrl+Shift+K) with quick park & resume
+  sidepanel/                         # Chrome Side Panel live companion (Ctrl+Shift+L)
+  landing/                           # Standalone product showcase page (landing.html)
+  test/                              # Vitest + React Testing Library automated suites
 ```
 
 ---
@@ -60,7 +71,7 @@ src/
 ## Setup & Development
 
 ### Prerequisites
-- **Node.js** 20+ (`v22.23.5` tested)
+- **Node.js** 20+
 - **Google Chrome** (or Chromium-based browser supporting Manifest V3)
 
 ### Install Dependencies
@@ -68,14 +79,11 @@ src/
 npm install
 ```
 
-### Run Tests & Typecheck
+### Typecheck, Lint, Test & Build
 ```bash
-npm test
 npm run typecheck
-```
-
-### Build the Chrome Extension (`dist/`)
-```bash
+npm run lint
+npm test
 npm run build
 ```
 
@@ -83,7 +91,7 @@ npm run build
 ```bash
 npm run dev
 ```
-> **Note:** When opened in a standard browser tab via Vite (`npm run dev`), `chrome.tabs` and `chrome.storage` are unavailable. Context explicitly displays a **Preview mode** badge and uses simulated browser tabs so simulated data is never confused with live Chrome tabs.
+> **Note:** When opened in a standard browser tab via Vite (`npm run dev`), Chrome extension APIs (`chrome.tabs`, `chrome.windows`, `chrome.storage`) are unavailable. Context explicitly shows a **Preview mode** badge and uses simulated demo tabs so simulated data is never confused with real Chrome tabs.
 
 ---
 
@@ -94,15 +102,9 @@ npm run dev
    npm run build
    ```
 2. Open Google Chrome and navigate to `chrome://extensions`.
-3. Enable **Developer mode** (toggle in the top-right corner).
-4. Click **Load unpacked** and select the `d:\Context\dist` directory.
-5. **Test Acceptance Checklist:**
-   - **Onboarding:** On install, Context opens `index.html` showing the 3-step guide and plain-language permissions summary (`Tabs` + `Local Storage`).
-   - **Live Tab Reading:** Open several tabs (e.g., a careers page, job listing, engineering blog, recruiter LinkedIn, plus unrelated tabs like music/docs). Click the Context toolbar icon or open **Current Tabs** and confirm real Chrome tabs appear with zero Preview Mode badge.
-   - **Smart Grouping:** Verify Context suggests the related group with an explanation of shared keywords/workflow signals and leaves unrelated tabs separate.
-   - **Save & Persistence:** Select 6 tabs, add *Where I left off* and *Next step* notes, and save. Completely quit and reopen Chrome, then confirm the workspace remains in **My Workspaces**.
-   - **Resume & Isolation:** Open the workspace detail and click **Resume workspace**. Confirm tabs open in saved order (pinned tabs first) in a dedicated new window while existing windows remain untouched.
-   - **Failure Handling & Privacy:** In **Settings**, export a JSON backup, edit an exported JSON file to include a blocked URL (e.g., `javascript:alert(1)`) or test invalid URL handling, re-import, and verify valid tabs still restore while failed URLs are clearly listed.
+3. Enable **Developer mode** (top-right toggle).
+4. Click **Load unpacked** and select `d:\Context\dist`.
+5. Use the toolbar icon (`Ctrl+Shift+K` / `Cmd+Shift+K`) for the Popup, open the full Workspace App, or press `Ctrl+Shift+L` / `Cmd+Shift+L` for the docked Side Panel.
 
 ---
 
@@ -110,9 +112,7 @@ npm run dev
 
 | Capability | Status |
 | :--- | :--- |
-| Competitor research, positioning & MVP spec (`docs/`) | **Implemented and documented** (Dec 5, 2026 web research) |
-| Editorial light/dark UI & all 6 screens + error/empty states | **Implemented and tested** (Vitest + RTL with mocked Chrome APIs) |
-| Chrome Extension Manifest V3 build (`dist/`) | **Implemented and built** (`tsc --noEmit` + `vite build` succeeded) |
-| Live Chrome API integration (`tabs`, `windows`, `storage`, `permissions`) | **Implemented; tested via Vitest Chrome API mocks — requires manual `Load unpacked` verification in desktop Chrome** |
-| Local web preview mode (`vite dev`) | **Simulated for preview** (explicitly badged in UI) |
-| Future scope (cloud sync, optional AI, sharing) | **Not implemented** (deliberately excluded from MVP) |
+| Full MV3 Extension UI (`index`, `popup`, `sidepanel`, `landing`), 4 Studio palettes (Light/Dark), Command Palette | **Implemented & verified** (`tsc --noEmit`, `eslint src`, `vite build`) |
+| Live tab discovery, multi-signal clustering, locks/corrections, cross-window drift, journaled restore, recovery vault | **Implemented & tested** (`vitest run`: 9 files / 33+ unit & RTL integration specs with mocked Chrome APIs) |
+| Live Chrome browser runtime verification | **Requires manual `Load unpacked` Chrome verification** (no automated headless Playwright browser test wired in CI yet) |
+| Optional AI features (Semantic Unsorted clustering, Draft Brief, NL search) | **Designed & scoped in [12-built-audit-and-roadmap.md](docs/12-built-audit-and-roadmap.md)** (zero AI/cloud calls in v1.0.0) |

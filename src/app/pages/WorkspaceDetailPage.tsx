@@ -5,6 +5,7 @@ import {
   BookmarkCheck,
   Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   History,
   Layers,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { LiveTab, Workspace, WorkspaceStatus } from '../types';
 import { formatAbsoluteTime, formatRelativeTime } from '../../utils/time';
+import { formatWorkspaceBriefMarkdown } from '../../workspace/workspaceService';
 import { normalizeUrlForComparison, validateSafeUrl } from '../../utils/url';
 import { useContextApp } from '../hooks/useContextApp';
 import { TabRow } from '../components/TabRow';
@@ -58,7 +60,8 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
     deleteWorkspace,
     openResumePreflight,
     openSavedTab,
-    clearRestoreResult
+    clearRestoreResult,
+    showToast
   } = useContextApp();
 
   const [editingTitle, setEditingTitle] = useState(false);
@@ -130,6 +133,20 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
 
   const handleAddTabs = async (tabs: LiveTab[]) => {
     await addTabsToWorkspace(workspace.id, tabs);
+  };
+
+  const handleCopyBrief = async () => {
+    const md = formatWorkspaceBriefMarkdown(workspace);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(md);
+        showToast('Copied Markdown brief to clipboard');
+      } else {
+        showToast('Clipboard unavailable in this environment');
+      }
+    } catch {
+      showToast('Could not access clipboard — check browser permissions');
+    }
   };
 
   const activeRestoreBanner =
@@ -258,6 +275,15 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
         </div>
 
         <div className="header-actions" style={{ alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void handleCopyBrief()}
+            title="Copy workspace brief and links as Markdown"
+          >
+            <Copy size={14} />
+            Copy brief
+          </button>
           <button
             type="button"
             className="btn btn-danger btn-sm"

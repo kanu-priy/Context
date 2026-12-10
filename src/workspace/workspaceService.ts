@@ -758,3 +758,56 @@ export function restoreCheckpointInStore(
     now
   );
 }
+
+/**
+ * Formats a workspace as a clean, shareable Markdown Resumption Brief
+ * for developer handoffs, PR descriptions, or personal notes without any cloud sync.
+ */
+export function formatWorkspaceBriefMarkdown(workspace: Workspace): string {
+  const ordered = [...workspace.tabs].sort((a, b) => a.position - b.position);
+  const doneCount = ordered.filter((t) => t.done).length;
+  const lines: string[] = [
+    `# ${workspace.name}`,
+    `Status: ${workspace.status ?? 'active'} · ${ordered.length} tab${ordered.length === 1 ? '' : 's'} (${doneCount}/${ordered.length} reviewed)`,
+    ''
+  ];
+
+  if (workspace.contextNote.trim()) {
+    lines.push('## Where I left off', workspace.contextNote.trim(), '');
+  }
+  if (workspace.nextStep.trim()) {
+    lines.push('## Next step', workspace.nextStep.trim(), '');
+  }
+
+  const threads = workspace.threads ?? [];
+  if (threads.length > 0) {
+    lines.push('## Threads & Tabs');
+    const assignedIds = new Set<string>();
+    for (const th of threads) {
+      const thTabs = ordered.filter((t) => t.threadId === th.id || th.tabIds.includes(t.id));
+      if (thTabs.length === 0) continue;
+      lines.push(`### ${th.name}`);
+      for (const tab of thTabs) {
+        assignedIds.add(tab.id);
+        lines.push(`- [${tab.done ? 'x' : ' '}] [${tab.title}](${tab.url})`);
+      }
+      lines.push('');
+    }
+    const remaining = ordered.filter((t) => !assignedIds.has(t.id));
+    if (remaining.length > 0) {
+      lines.push('### General');
+      for (const tab of remaining) {
+        lines.push(`- [${tab.done ? 'x' : ' '}] [${tab.title}](${tab.url})`);
+      }
+      lines.push('');
+    }
+  } else if (ordered.length > 0) {
+    lines.push('## Saved Tabs');
+    for (const tab of ordered) {
+      lines.push(`- [${tab.done ? 'x' : ' '}] [${tab.title}](${tab.url})`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trim();
+}
