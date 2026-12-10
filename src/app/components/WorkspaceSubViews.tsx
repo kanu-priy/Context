@@ -423,7 +423,7 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
   const width = 820;
   const height = 440;
   const centerX = width / 2;
-  const centerY = height / 2;
+  const rootY = clusters.length === 1 ? 330 : height / 2;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -497,13 +497,13 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
             {clusters.map((cluster, cIdx) => {
               const angle = (cIdx / Math.max(1, clusters.length)) * Math.PI * 2 - Math.PI / 2;
               const tx = clusters.length === 1 ? centerX : centerX + Math.cos(angle) * 140;
-              const ty = clusters.length === 1 ? centerY - 25 : centerY + Math.sin(angle) * 105;
+              const ty = clusters.length === 1 ? 225 : rootY + Math.sin(angle) * 105;
 
               return (
                 <g key={cluster.id}>
                   <line
                     x1={centerX}
-                    y1={centerY}
+                    y1={rootY}
                     x2={tx}
                     y2={ty}
                     stroke="var(--accent-border)"
@@ -512,10 +512,10 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
                   />
                   {cluster.tabs.slice(0, 12).map((tab, tIdx) => {
                     const total = Math.min(cluster.tabs.length, 12);
-                    const spread = (tIdx - (total - 1) / 2) * 0.45;
+                    const spread = (tIdx - (total - 1) / 2) * (clusters.length === 1 ? 0.42 : 0.45);
                     const tAngle = angle + spread;
-                    const radius = clusters.length === 1 ? 150 : 95;
-                    const nx = Math.max(60, Math.min(width - 60, tx + Math.cos(tAngle) * radius));
+                    const radius = clusters.length === 1 ? 145 : 95;
+                    const nx = Math.max(70, Math.min(width - 70, tx + Math.cos(tAngle) * radius));
                     const ny = Math.max(44, Math.min(height - 44, ty + Math.sin(tAngle) * radius));
                     const isLive = openUrls.has(normalizeUrlForComparison(tab.url));
                     const isSelected = selectedTab?.id === tab.id;
@@ -584,10 +584,10 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
             })}
 
             {/* Workspace Root Node */}
-            <circle cx={centerX} cy={centerY} r={22} fill="var(--accent)" />
+            <circle cx={centerX} cy={rootY} r={22} fill="var(--accent)" />
             <text
               x={centerX}
-              y={centerY + 4}
+              y={rootY + 4}
               textAnchor="middle"
               fontSize="11"
               fontWeight="700"
