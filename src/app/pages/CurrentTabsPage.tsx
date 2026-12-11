@@ -12,11 +12,14 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldOff,
+  Sparkles,
   Unlock,
   X
 } from 'lucide-react';
 import { AutoGroup, LiveTab } from '../types';
 import { getTabSelectionKey } from '../../grouping/similarity';
+import { suggestUnsortedClusters, UnsortedClusterSuggestion } from '../../ai/aiService';
+import { buildDeterministicCaptureDraft } from '../../workspace/workspaceService';
 import { extractDomain } from '../../utils/url';
 import { useContextApp } from '../hooks/useContextApp';
 import { TabRow } from '../components/TabRow';
@@ -45,6 +48,7 @@ export const CurrentTabsPage: React.FC = () => {
     renameAutoGroup,
     toggleLockAutoGroup,
     reassignTabToGroup,
+    batchAssignTabs,
     mergeAutoGroups,
     splitAutoGroup,
     dismissAutoGroup,
@@ -73,6 +77,41 @@ export const CurrentTabsPage: React.FC = () => {
   const [modalTabs, setModalTabs] = useState<LiveTab[]>([]);
   const [modalGroups, setModalGroups] = useState<AutoGroup[] | undefined>(undefined);
   const [showRestricted, setShowRestricted] = useState(false);
+  const [organizingUnsorted, setOrganizingUnsorted] = useState(false);
+  const [unsortedSuggestions, setUnsortedSuggestions] = useState<UnsortedClusterSuggestion[] | null>(null);
+
+  const handleOrganizeUnsorted = async () => {
+    setOrganizingUnsorted(true);
+    try {
+      const results = await suggestUnsortedClusters({
+        unsortedTabs: grouping.unsortedTabs,
+        aiSettings: store.settings.aiSettings,
+        excludedDomains: store.settings.excludedDomains,
+        excludedTabUrls: store.groupCorrections.excludedTabUrls
+      });
+      setUnsortedSuggestions(results);
+    } finally {
+      setOrganizingUnsorted(false);
+    }
+  };
+
+  const handleApplyUnsortedSuggestion = async (suggestion: UnsortedClusterSuggestion) => {
+    await batchAssignTabs(
+      suggestion.tabs.map((tab) => ({ tab, groupName: suggestion.name }))
+    );
+    setUnsortedSuggestions((prev) =>
+      prev ? prev.filter((item) => item.id !== suggestion.id) : null
+    );
+  };
+
+  const handleApplyAllUnsortedSuggestions = async () => {
+    if (!unsortedSuggestions || unsortedSuggestions.length === 0) return;
+    const allAssignments = unsortedSuggestions.flatMap((s) =>
+      s.tabs.map((tab) => ({ tab, groupName: s.name }))
+    );
+    await batchAssignTabs(allAssignments);
+    setUnsortedSuggestions(null);
+  };
 
   const windowsMap = useMemo(() => {
     const map = new Map<number, { windowIndex: number; isFocused: boolean; tabs: LiveTab[] }>();
@@ -105,6 +144,14 @@ export const CurrentTabsPage: React.FC = () => {
     setModalGroups(undefined);
     setModalTabs(selectedTabs);
     setSaveModalOpen(true);
+  };
+
+  const handleGroupSelectedTabs = async () => {
+    if (selectedTabs.length < 2) return;
+    const draft = buildDeterministicCaptureDraft(selectedTabs);
+    await batchAssignTabs(
+      selectedTabs.map((tab) => ({ tab, groupName: draft.suggestedName || 'Grouped Tabs' }))
+    );
   };
 
   const handleSaveSingleGroup = (group: AutoGroup) => {
@@ -246,6 +293,18 @@ export const CurrentTabsPage: React.FC = () => {
           >
             Save as workspace{selectedTabs.length > 0 ? ` (${selectedTabs.length})` : ''}
           </button>
+
+          {selectedTabs.length >= 2 && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void handleGroupSelectedTabs()}
+              title="Group checked tabs together automatically"
+            >
+              <Layers size={13} />
+              Group selected ({selectedTabs.length})
+            </button>
+          )}
 
           {canUndoCorrection && (
             <button
@@ -433,11 +492,93 @@ export const CurrentTabsPage: React.FC = () => {
                 {/* Unsorted Bucket */}
                 {grouping.unsortedTabs.length > 0 && (
                   <section className="window-group" aria-label="Unsorted tabs">
-                    <div className="window-header">
+                    <div className="window-header" style={{ flexWrap: 'wrap', gap: 8 }}>
                       <span className="section-label" style={{ margin: 0 }}>
                         Unsorted ({grouping.unsortedTabs.length}) · Ambiguous or standalone tabs
                       </span>
+                      {grouping.unsortedTabs.length >= 2 && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          disabled={organizingUnsorted}
+                          onClick={() => void handleOrganizeUnsorted()}
+                        >
+                          <Sparkles size={12} />
+                          {organizingUnsorted
+                            ? 'Organizing...'
+                            : store.settings.aiSettings.provider !== 'disabled'
+                              ? `Auto-organize ${grouping.unsortedTabs.length} tabs (AI)`
+                              : `Organize ${grouping.unsortedTabs.length} tabs`}
+                        </button>
+                      )}
                     </div>
+
+                    {unsortedSuggestions !== null && (
+                      <div className="surface-card" style={{ padding: 14, marginBottom: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                            {unsortedSuggestions.length > 0
+                              ? `Suggested ${unsortedSuggestions.length} group(s) from Unsorted tabs:`
+                              : 'Remaining Unsorted tabs look distinct — select 2+ checkboxes above to group manually.'}
+                          </span>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            {unsortedSuggestions.length > 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-primary"
+                                onClick={() => void handleApplyAllUnsortedSuggestions()}
+                              >
+                                Apply All ({unsortedSuggestions.length})
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-xs"
+                              onClick={() => setUnsortedSuggestions(null)}
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+
+                        {unsortedSuggestions.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {unsortedSuggestions.map((s) => (
+                              <div key={s.id} className="verification-row" style={{ flexWrap: 'wrap' }}>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontWeight: 600 }}>
+                                    {s.name} ({s.tabs.length} tabs)
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                                    {s.reason}
+                                  </div>
+                                </div>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs btn-primary"
+                                    onClick={() => void handleApplyUnsortedSuggestion(s)}
+                                  >
+                                    Apply
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs"
+                                    onClick={() =>
+                                      setUnsortedSuggestions((prev) =>
+                                        prev ? prev.filter((item) => item.id !== s.id) : null
+                                      )
+                                    }
+                                  >
+                                    Skip
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="tab-list">
                       {grouping.unsortedTabs.map((tab) => {

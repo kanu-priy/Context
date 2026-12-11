@@ -144,13 +144,24 @@ async function main() {
       await inspectBtn.click();
     }
     await appPage.waitForTimeout(350);
-    const overflowCheck = await appPage.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
-      innerWidth: window.innerWidth
-    }));
+    const overflowCheck = await appPage.evaluate(() => {
+      window.scrollTo(0, 300);
+      const sidebar = document.querySelector('.sidebar');
+      const sidebarTop = sidebar ? sidebar.getBoundingClientRect().top : 0;
+      window.scrollTo(0, 0);
+      return {
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        sidebarTop
+      };
+    });
     assert(
       overflowCheck.scrollWidth <= overflowCheck.innerWidth,
       `Live Desk horizontal overflow detected: scrollWidth=${overflowCheck.scrollWidth} > innerWidth=${overflowCheck.innerWidth}`
+    );
+    assert(
+      Math.abs(overflowCheck.sidebarTop) <= 1,
+      `Expected sticky sidebar to stay pinned at top=0 on scroll, got top=${overflowCheck.sidebarTop}`
     );
     await appPage.screenshot({ path: path.join(SNAPSHOT_DIR, 'v2-01-live-desk.png') });
 

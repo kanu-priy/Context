@@ -7,8 +7,10 @@ import {
   Workspace
 } from '../app/types';
 import { buildDeterministicCaptureDraft } from '../workspace/workspaceService';
+import { extractDomain } from '../utils/url';
 import { runStructuredAiPrompt } from './aiProvider';
 import { buildCaptureContextPacket, buildReentryContextPacket, ReentryContextPacket } from './contextBuilder';
+import { filterAuthorizedLiveTabs, sanitizeUrlForAi } from './privacyFilter';
 import { validateAiCaptureResponse, validateAiReentryResponse } from './validation';
 
 const reentryCache = new Map<string, { brief: AiReentryBrief; cachedAt: number }>();
@@ -177,4 +179,186 @@ export async function generateAiCaptureDraft(params: {
     providerUsed: 'deterministic',
     isFallback: true
   };
+}
+
+export interface UnsortedClusterSuggestion {
+  id: string;
+  name: string;
+  reason: string;
+  tabs: LiveTab[];
+  providerUsed: AiSettings['provider'] | 'deterministic';
+  isFallback: boolean;
+}
+
+const KNOWN_APP_TOPICS: Array<{ match: RegExp; name: string; reason: string }> = [
+  {
+    match: /(mail\.google\.com|outlook\.|proton\.me|gmail)/i,
+    name: 'Inbox & Messages',
+    reason: 'Email and correspondence tabs grouped together'
+  },
+  {
+    match: /(chatgpt\.com|claude\.ai|gemini\.google\.com|perplexity\.ai|poe\.com)/i,
+    name: 'AI Research Threads',
+    reason: 'AI assistant & research prompt sessions'
+  },
+  {
+    match: /(leetcode\.com|hackerrank\.com|codeforces\.com|geeksforgeeks\.org|neetcode\.io)/i,
+    name: 'Coding Practice',
+    reason: 'Algorithm problems and coding prep pages'
+  },
+  {
+    match: /(linkedin\.com|naukri\.com|internshala\.com|wellfound\.com|greenhouse\.io|lever\.co|workday)/i,
+    name: 'Career & Applications',
+    reason: 'Job boards, profiles, and application tabs'
+  },
+  {
+    match: /(docs\.google\.com|drive\.google\.com|notion\.so|figma\.com|canva\.com)/i,
+    name: 'Docs & Design Tools',
+    reason: 'Collaborative workspace documents and designs'
+  },
+  {
+    match: /(github\.com|gitlab\.com|stackoverflow\.com|npmjs\.com|localhost|127\.0\.0\.1)/i,
+    name: 'Dev & Code Links',
+    reason: 'Repositories, developer Q&A, and local dev tabs'
+  }
+];
+
+function buildDeterministicUnsortedClusters(tabs: LiveTab[]): UnsortedClusterSuggestion[] {
+  const buckets = new Map<string, { reason: string; tabs: LiveTab[] }>();
+  const leftoverByDomain = new Map<string, LiveTab[]>();
+
+  for (const tab of tabs) {
+    const haystack = `${tab.domain} ${tab.title}`;
+    const appRule = KNOWN_APP_TOPICS.find((r) => r.match.test(haystack));
+    if (appRule) {
+      const entry = buckets.get(appRule.name) ?? { reason: appRule.reason, tabs: [] };
+      entry.tabs.push(tab);
+      buckets.set(appRule.name, entry);
+    } else {
+      const dom = extractDomain(tab.url).replace(/^www\./, '');
+      if (dom) {
+        const list = leftoverByDomain.get(dom) ?? [];
+        list.push(tab);
+        leftoverByDomain.set(dom, list);
+      }
+    }
+  }
+
+  for (const [dom, domTabs] of leftoverByDomain.entries()) {
+    if (domTabs.length >= 2) {
+      const cleanName = `${dom.split('.')[0]?.replace(/^./, (c) => c.toUpperCase()) || dom} Tabs`;
+      const entry = buckets.get(cleanName) ?? {
+        reason: `${domTabs.length} related pages from ${dom}`,
+        tabs: []
+      };
+      entry.tabs.push(...domTabs);
+      buckets.set(cleanName, entry);
+    }
+  }
+
+  const out: UnsortedClusterSuggestion[] = [];
+  let idx = 0;
+  for (const [name, data] of buckets.entries()) {
+    if (data.tabs.length < 2) continue;
+    out.push({
+      id: `unsorted-det-${++idx}`,
+      name,
+      reason: data.reason,
+      tabs: data.tabs,
+      providerUsed: 'deterministic',
+      isFallback: true
+    });
+  }
+  return out;
+}
+
+/**
+ * Organizes ambiguous Unsorted tabs into reviewable multi-tab clusters on demand.
+ * Uses the user's configured AI provider when ready, strictly validates tab indices,
+ * and seamlessly falls back to local topic/app detection when AI is off or unavailable.
+ */
+export async function suggestUnsortedClusters(params: {
+  unsortedTabs: LiveTab[];
+  aiSettings: AiSettings;
+  excludedDomains: string[];
+  excludedTabUrls?: string[];
+}): Promise<UnsortedClusterSuggestion[]> {
+  const authorized = filterAuthorizedLiveTabs(
+    params.unsortedTabs,
+    params.excludedDomains,
+    params.excludedTabUrls
+  );
+  if (authorized.length < 2) return [];
+
+  const deterministic = buildDeterministicUnsortedClusters(authorized);
+  if (params.aiSettings.provider === 'disabled') {
+    return deterministic;
+  }
+
+  const indexedPayload = authorized.slice(0, 45).map((tab, index) => ({
+    index,
+    title: tab.title.slice(0, 90),
+    url: sanitizeUrlForAi(tab.url)
+  }));
+
+  const systemPrompt = [
+    'Organize the user\'s unsorted browser tabs into 2 to 6 meaningful project/intent groups.',
+    'Respond strictly with valid JSON: { "clusters": [{ "name": string, "reason": string, "tabIndices": number[] }] }.',
+    'Only include clear multi-tab groups (>=2 tabs per cluster). Leave genuinely unrelated one-offs out.',
+    'NEVER invent tabIndices outside the input list or assign the same tab twice.'
+  ].join(' ');
+
+  try {
+    const { rawText, providerUsed } = await runStructuredAiPrompt({
+      aiSettings: params.aiSettings,
+      systemPrompt,
+      userPrompt: JSON.stringify({ tabs: indexedPayload }),
+      timeoutMs: 9000
+    });
+
+    const trimmed = rawText.trim();
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const jsonText = fenced ? fenced[1].trim() : trimmed;
+    const parsed = JSON.parse(jsonText) as {
+      clusters?: Array<{ name?: unknown; reason?: unknown; tabIndices?: unknown }>;
+    };
+
+    if (!Array.isArray(parsed?.clusters)) return deterministic;
+
+    const usedIndices = new Set<number>();
+    const validated: UnsortedClusterSuggestion[] = [];
+    for (let i = 0; i < parsed.clusters.length; i++) {
+      const c = parsed.clusters[i];
+      if (typeof c?.name !== 'string' || !c.name.trim() || !Array.isArray(c.tabIndices)) continue;
+      const clusterTabs: LiveTab[] = [];
+      for (const rawIdx of c.tabIndices) {
+        if (
+          typeof rawIdx === 'number' &&
+          Number.isInteger(rawIdx) &&
+          rawIdx >= 0 &&
+          rawIdx < authorized.length &&
+          !usedIndices.has(rawIdx)
+        ) {
+          usedIndices.add(rawIdx);
+          clusterTabs.push(authorized[rawIdx]);
+        }
+      }
+      if (clusterTabs.length < 2) continue;
+      validated.push({
+        id: `unsorted-ai-${i}`,
+        name: c.name.trim().slice(0, 48),
+        reason:
+          typeof c.reason === 'string' && c.reason.trim()
+            ? c.reason.trim().slice(0, 140)
+            : `Suggested by ${providerUsed.replace(/_/g, ' ')}`,
+        tabs: clusterTabs,
+        providerUsed,
+        isFallback: false
+      });
+    }
+
+    return validated.length > 0 ? validated : deterministic;
+  } catch {
+    return deterministic;
+  }
 }

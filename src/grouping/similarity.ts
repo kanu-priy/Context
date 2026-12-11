@@ -48,7 +48,19 @@ interface WorkflowClusterRule {
 const WORKFLOW_RULES: WorkflowClusterRule[] = [
   {
     label: 'technical docs & debugging',
-    patterns: /\b(docs|documentation|api|rfc|spec|issue|pull|commit|debug|error|exception|stack|lifecycle|oauth|pkce|token|mv3|worker|css|animations)\b/i
+    patterns: /\b(docs|documentation|api|rfc|spec|issue|pull|commit|debug|error|exception|stack|lifecycle|oauth|pkce|token|mv3|worker|css|animations|npm|pypi|vercel|netlify|railway|cloudflare|docker|kubernetes|supabase)\b/i
+  },
+  {
+    label: 'AI assistants & prompting',
+    patterns: /\b(chatgpt|claude|gemini|perplexity|poe|openai|anthropic|deepseek|copilot|hugging\s*face|prompt)\b/i
+  },
+  {
+    label: 'coding practice & DSA',
+    patterns: /\b(leetcode|hackerrank|codeforces|codechef|atcoder|neetcode|geeksforgeeks|algorithm|problemset)\b/i
+  },
+  {
+    label: 'design & docs authoring',
+    patterns: /\b(figma|canva|miro|excalidraw|notion|overleaf|wireframe|mockup|prototype|slides|sheets|docs\.google\.com)\b/i
   },
   {
     label: 'travel & trip planning',
@@ -60,9 +72,17 @@ const WORKFLOW_RULES: WorkflowClusterRule[] = [
   },
   {
     label: 'career & recruiting',
-    patterns: /\b(career|careers|intern|internship|job|jobs|apply|application|recruiter|resume|cv|greenhouse|lever|workday|ashby)\b/i
+    patterns: /\b(career|careers|intern|internship|job|jobs|apply|application|recruiter|resume|cv|greenhouse|lever|workday|ashby|naukri|internshala|wellfound|hiring|interview|shortlist|assessment)\b/i
   }
 ];
+
+const SPECIALIZED_WORKFLOWS = new Set([
+  'AI assistants & prompting',
+  'coding practice & DSA',
+  'design & docs authoring',
+  'travel & trip planning',
+  'career & recruiting'
+]);
 
 export function getTabSelectionKey(tab: Pick<LiveTab, 'windowId' | 'position' | 'url' | 'chromeTabId'>): string {
   return typeof tab.chromeTabId === 'number'
@@ -187,7 +207,12 @@ function scoreTabPair(
     score += 2.2;
   }
 
-  if (sharedWorkflows.length > 0 && (sharedTokens.length >= 1 || sharedScope || openerLinked || sharedDevEntities.length > 0)) {
+  if (sharedWorkflows.some((w) => SPECIALIZED_WORKFLOWS.has(w)) && sameWindow) {
+    score += 2.6;
+  } else if (
+    sharedWorkflows.length > 0 &&
+    (sharedTokens.length >= 1 || sharedScope || openerLinked || sharedDevEntities.length > 0)
+  ) {
     score += 1.5;
   }
 
@@ -879,5 +904,21 @@ export function applyRestoreDismissedSignature(
   return {
     ...corrections,
     dismissedSignatures: (corrections.dismissedSignatures ?? []).filter((s) => s !== signature)
+  };
+}
+
+export function applyBatchAssignTabs(
+  corrections: GroupCorrections,
+  assignments: Array<{ tab: LiveTab; groupName: string }>
+): GroupCorrections {
+  const nextAssignments = { ...corrections.tabAssignments };
+  for (const item of assignments) {
+    const clean = item.groupName.trim();
+    if (!clean) continue;
+    nextAssignments[normalizeUrlForComparison(item.tab.url)] = clean;
+  }
+  return {
+    ...corrections,
+    tabAssignments: nextAssignments
   };
 }

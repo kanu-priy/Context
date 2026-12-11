@@ -9,7 +9,7 @@ body {
   margin: 0;
   padding: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -284,6 +284,7 @@ a:focus-visible {
 .sidebar {
   width: 242px;
   flex-shrink: 0;
+  align-self: flex-start;
   border-right: 1px solid var(--border-subtle);
   background: var(--bg-warm);
   display: flex;
@@ -292,8 +293,9 @@ a:focus-visible {
   padding: var(--space-6) var(--space-4) 0;
   position: sticky;
   top: 0;
-  height: 100vh;
-  overflow: hidden;
+  height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .brand-lockup {

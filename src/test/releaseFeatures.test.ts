@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContextStore, LiveTab, SavedTab, Workspace } from '../app/types';
 import {
+  applyBatchAssignTabs,
   applyDismissGroupSignature,
   applyExcludeTabUrl,
   applyRestoreDismissedSignature,
@@ -25,7 +26,11 @@ import { sanitizeUrlForAi, filterAuthorizedLiveTabs } from '../ai/privacyFilter'
 import { buildReentryContextPacket } from '../ai/contextBuilder';
 import { validateAiReentryResponse } from '../ai/validation';
 import { detectAiCapabilities } from '../ai/aiProvider';
-import { generateAiCaptureDraft, generateReentryBrief } from '../ai/aiService';
+import {
+  generateAiCaptureDraft,
+  generateReentryBrief,
+  suggestUnsortedClusters
+} from '../ai/aiService';
 import { clearChromeMock, installChromeMock } from './setup';
 
 afterEach(() => {
@@ -695,5 +700,36 @@ describe('Release v1.0.0 Features — Park/Undo Park, Group-Preserving Restore, 
     const validated = migrateAndValidateStore({ ...empty, workspaces: largeWorkspaces });
     expect(validated.workspaces).toHaveLength(50);
     expect(validated.workspaces[0].checkpoints).toHaveLength(25);
+  });
+
+  it('auto-clusters AI/DSA workflow intents and suggests one-click Unsorted clusters cleanly', async () => {
+    const unsortedPool: LiveTab[] = [
+      makeLiveTab({ chromeTabId: 201, title: 'ChatGPT - API Architecture', url: 'https://chatgpt.com/c/abc' }),
+      makeLiveTab({ chromeTabId: 202, title: 'Claude - Schema Review', url: 'https://claude.ai/chat/xyz' }),
+      makeLiveTab({ chromeTabId: 203, title: 'Inbox (12) - user@gmail.com', url: 'https://mail.google.com/mail/u/0' }),
+      makeLiveTab({ chromeTabId: 204, title: 'Sent Mail - user@gmail.com', url: 'https://mail.google.com/mail/u/0/#sent' }),
+      makeLiveTab({ chromeTabId: 205, title: 'Weather Today', url: 'https://weather.example.org/local' })
+    ];
+
+    // Automatic AI assistants workflow should cluster ChatGPT + Claude immediately
+    const classified = classifyLiveTabs(unsortedPool);
+    expect(classified.groups.some((g) => g.tabs.length >= 2)).toBe(true);
+
+    // Deterministic offline Unsorted organizer groups app sessions without hallucinating singletons
+    const suggestions = await suggestUnsortedClusters({
+      unsortedTabs: unsortedPool,
+      aiSettings: { provider: 'disabled', externalConsentGranted: false },
+      excludedDomains: []
+    });
+    expect(suggestions.length).toBeGreaterThanOrEqual(2);
+    expect(suggestions.every((s) => s.tabs.length >= 2)).toBe(true);
+    expect(suggestions.flatMap((s) => s.tabs).some((t) => t.chromeTabId === 205)).toBe(false);
+
+    // Batch assign applies suggestions in one correction step
+    const batched = applyBatchAssignTabs(
+      { tabAssignments: {}, renamedSignatures: {}, lockedGroups: [] },
+      suggestions[0].tabs.map((tab) => ({ tab, groupName: suggestions[0].name }))
+    );
+    expect(Object.keys(batched.tabAssignments)).toHaveLength(suggestions[0].tabs.length);
   });
 });

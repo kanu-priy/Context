@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Bookmark, Flag, Layers, Sparkles, X } from 'lucide-react';
 import { AiSettings, AutoGroup, LiveTab, Workspace } from '../types';
 import { generateAiCaptureDraft } from '../../ai/aiService';
@@ -39,17 +39,56 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
   onSave
 }) => {
   const isMultiThread = Boolean(groupsToSave && groupsToSave.length > 0);
+  const initialDraft = useMemo(
+    () =>
+      buildDeterministicCaptureDraft(
+        isMultiThread ? (groupsToSave ?? []).flatMap((g) => g.tabs) : tabs,
+        initialName
+      ),
+    [groupsToSave, initialName, isMultiThread, tabs]
+  );
+
   const [targetMode, setTargetMode] = useState<'new' | 'existing'>('new');
   const [selectedExistingId, setSelectedExistingId] = useState<string>(existingWorkspaces[0]?.id ?? '');
-  const [name, setName] = useState(initialName);
-  const [contextNote, setContextNote] = useState('');
-  const [nextStep, setNextStep] = useState('');
+  const [name, setName] = useState(() => initialName || initialDraft.suggestedName);
+  const [contextNote, setContextNote] = useState(() => initialDraft.whereLeftOff);
+  const [nextStep, setNextStep] = useState(() => initialDraft.nextStep);
+  const nameTouchedRef = useRef(Boolean(initialName.trim()));
+  const noteTouchedRef = useRef(false);
+  const nextTouchedRef = useRef(false);
   const [parkAndClose, setParkAndClose] = useState(false);
   const [draftingAi, setDraftingAi] = useState(false);
-  const [draftHint, setDraftHint] = useState<string | null>(null);
+  const [draftHint, setDraftHint] = useState<string | null>(() =>
+    initialDraft.whereLeftOff ? 'Auto-prefilled from open tabs — edit anything anytime.' : null
+  );
   const [includedTabs, setIncludedTabs] = useState<LiveTab[]>(tabs);
   const [includedGroups, setIncludedGroups] = useState<AutoGroup[]>(groupsToSave ?? []);
   const [error, setError] = useState<string | null>(null);
+
+  // Automatically enhance unmodified capture draft when an AI provider is enabled in Settings
+  useEffect(() => {
+    if (!aiSettings || aiSettings.provider === 'disabled') return;
+    const sourceTabs = isMultiThread ? (groupsToSave ?? []).flatMap((g) => g.tabs) : tabs;
+    if (sourceTabs.length === 0) return;
+
+    let cancelled = false;
+    void generateAiCaptureDraft({
+      tabs: sourceTabs,
+      fallbackName: initialName || initialDraft.suggestedName,
+      aiSettings,
+      excludedDomains
+    }).then((res) => {
+      if (cancelled || res.isFallback) return;
+      if (!nameTouchedRef.current && res.suggestedName) setName(res.suggestedName);
+      if (!noteTouchedRef.current && res.whereLeftOff) setContextNote(res.whereLeftOff);
+      if (!nextTouchedRef.current && res.nextStep) setNextStep(res.nextStep);
+      setDraftHint(`Auto-drafted via ${res.providerUsed.replace(/_/g, ' ')} — edit anything anytime.`);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [aiSettings, excludedDomains, groupsToSave, initialDraft.suggestedName, initialName, isMultiThread, tabs]);
 
   const totalTabCount = isMultiThread
     ? includedGroups.reduce((acc, g) => acc + g.tabs.length, 0)
@@ -252,7 +291,10 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
                     className="input"
                     placeholder="e.g., Auth Flow Debugging or Kyoto Trip Plan"
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      nameTouchedRef.current = true;
+                      setName(e.target.value);
+                    }}
                     autoFocus
                   />
                 </div>
@@ -271,7 +313,10 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
                     className="textarea"
                     placeholder="What did you finish or figure out? (e.g., Compared PKCE specs and reproduced the timeout bug.)"
                     value={contextNote}
-                    onChange={(e) => setContextNote(e.target.value)}
+                    onChange={(e) => {
+                      noteTouchedRef.current = true;
+                      setContextNote(e.target.value);
+                    }}
                   />
                 </div>
 
@@ -290,7 +335,10 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
                     className="input"
                     placeholder="e.g., Patch the retry logic and re-run staging tests."
                     value={nextStep}
-                    onChange={(e) => setNextStep(e.target.value)}
+                    onChange={(e) => {
+                      nextTouchedRef.current = true;
+                      setNextStep(e.target.value);
+                    }}
                   />
                 </div>
               </>

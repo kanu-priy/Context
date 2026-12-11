@@ -48,6 +48,7 @@ import {
 } from '../../storage/storageService';
 import { createEmptyStore, parseImportPayload } from '../../storage/schema';
 import {
+  applyBatchAssignTabs,
   applyDismissGroupSignature,
   applyExcludeTabUrl,
   applyGroupRename,
@@ -178,6 +179,7 @@ interface ContextAppValue {
   renameAutoGroup: (group: AutoGroup, newName: string) => Promise<void>;
   toggleLockAutoGroup: (group: AutoGroup) => Promise<void>;
   reassignTabToGroup: (tab: LiveTab, targetGroupName: string) => Promise<void>;
+  batchAssignTabs: (assignments: Array<{ tab: LiveTab; groupName: string }>) => Promise<void>;
   mergeAutoGroups: (source: AutoGroup, target: AutoGroup) => Promise<void>;
   splitAutoGroup: (group: AutoGroup) => Promise<void>;
   applyGroupToChrome: (group: AutoGroup) => Promise<void>;
@@ -626,6 +628,25 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           ? `Moved "${tab.title}" to Unsorted`
           : `Moved tab to "${targetGroupName}"`
       );
+    },
+    [persistStore, showToast, store]
+  );
+
+  const batchAssignTabs = useCallback(
+    async (assignments: Array<{ tab: LiveTab; groupName: string }>) => {
+      if (assignments.length === 0) return;
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
+      const nextCorrections = applyBatchAssignTabs(store.groupCorrections, assignments);
+      const nextStore = appendActivityEvent(
+        { ...store, groupCorrections: nextCorrections },
+        {
+          eventType: 'group_corrected',
+          summary: `Organized ${assignments.length} tab(s) into groups`
+        }
+      );
+      await persistStore(nextStore);
+      setSelectedTabKeys(new Set());
+      showToast(`Organized ${assignments.length} tab${assignments.length === 1 ? '' : 's'} into groups`);
     },
     [persistStore, showToast, store]
   );
@@ -1447,6 +1468,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     renameAutoGroup,
     toggleLockAutoGroup,
     reassignTabToGroup,
+    batchAssignTabs,
     mergeAutoGroups,
     splitAutoGroup,
     applyGroupToChrome,

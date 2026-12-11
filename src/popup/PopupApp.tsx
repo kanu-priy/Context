@@ -26,6 +26,7 @@ import { createEmptyStore } from '../storage/schema';
 import { loadStore, saveStore } from '../storage/storageService';
 import {
   addWorkspaceToStore,
+  buildDeterministicCaptureDraft,
   createWorkspaceRecord,
   markParkOperationUndoneInStore,
   markWorkspaceOpenedInStore,
@@ -113,9 +114,11 @@ export const PopupApp: React.FC = () => {
   };
 
   const handleQuickSaveStart = () => {
-    setQuickName(topSuggestion?.suggestedName ?? '');
-    setQuickNote('');
-    setQuickNext('');
+    const targetTabs = topSuggestion ? topSuggestion.tabs : focusedTabs;
+    const draft = buildDeterministicCaptureDraft(targetTabs, topSuggestion?.suggestedName ?? '');
+    setQuickName(topSuggestion?.suggestedName ?? draft.suggestedName);
+    setQuickNote(draft.whereLeftOff);
+    setQuickNext(draft.nextStep);
     setQuickParkAndClose(false);
     setQuickSaveOpen(true);
   };
