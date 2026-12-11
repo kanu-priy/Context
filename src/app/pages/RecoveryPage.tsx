@@ -1,24 +1,31 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   Clock,
   Download,
+  HardDrive,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   Upload
 } from 'lucide-react';
 import { useContextApp } from '../hooks/useContextApp';
+import { BackupHealthReport } from '../types';
+import { getBackupHealthReport } from '../../storage/storageService';
 import { formatAbsoluteTime, formatRelativeTime } from '../../utils/time';
 
 export const RecoveryPage: React.FC = () => {
   const {
     store,
     storageBytes,
+    storageError,
     captureLiveRecoverySnapshot,
     restoreFromRecovery,
     purgeRecovery,
+    undoPark,
     exportData,
     importData,
     setActiveNav,
@@ -27,7 +34,28 @@ export const RecoveryPage: React.FC = () => {
   } = useContextApp();
 
   const [importError, setImportError] = useState<string | null>(null);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [undoingParkId, setUndoingParkId] = useState<string | null>(null);
+  const [health, setHealth] = useState<BackupHealthReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getBackupHealthReport(store, storageError).then((report) => {
+      if (!cancelled) {
+        setHealth(report);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    store,
+    storageError,
+    store.workspaces.length,
+    store.recoveryRecords.length,
+    store.lastPortableExportAt
+  ]);
 
   const deletedWorkspaces = store.recoveryRecords.filter((r) => r.recordType === 'deleted_workspace');
   const snapshots = store.recoveryRecords.filter((r) => r.recordType !== 'deleted_workspace');
@@ -50,10 +78,18 @@ export const RecoveryPage: React.FC = () => {
     if (!file) return;
     setImportError(null);
     const text = await file.text();
-    const res = await importData(text, 'merge');
+    const res = await importData(text, importMode);
     if (!res.ok) {
       setImportError(res.error || 'Could not validate backup file.');
     }
+  };
+
+  const triggerImport = (mode: 'merge' | 'replace') => {
+    setImportMode(mode);
+    // Allow React state update or read mode cleanly via ref if needed; trigger click next tick
+    window.setTimeout(() => {
+      fileInputRef.current?.click();
+    }, 0);
   };
 
   const formattedStorage =
@@ -84,32 +120,147 @@ export const RecoveryPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <ShieldCheck size={16} color="var(--accent)" />
-          <span>
-            <strong>Local Vault Healthy:</strong> {store.workspaces.length} active workspace(s) ·{' '}
-            {store.recoveryRecords.length} recovery record(s) · {formattedStorage} cached
-          </span>
-        </span>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={(e) => void handleImportFile(e)}
-            style={{ display: 'none' }}
-          />
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={12} />
-            Import JSON Backup
-          </button>
+      {/* Truthful Storage & Backup Health */}
+      <section style={{ marginBottom: 24 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+          <h2 className="section-label" style={{ margin: 0 }}>Storage &amp; Backup Health</h2>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => void handleImportFile(e)}
+              style={{ display: 'none' }}
+            />
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={() => triggerImport('merge')}
+            >
+              <Upload size={12} />
+              Import (Merge)
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={() => triggerImport('replace')}
+            >
+              <Upload size={12} />
+              Import (Replace w/ Safety Backup)
+            </button>
+          </div>
         </div>
-      </div>
+
+        <div className="health-grid">
+          <div className="health-cell">
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>Primary Local Store</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 700 }}>
+              {health?.primaryStorageHealthy !== false ? (
+                <ShieldCheck size={15} color="var(--accent)" />
+              ) : (
+                <ShieldAlert size={15} color="var(--danger)" />
+              )}
+              {health?.primaryStorageHealthy !== false ? 'Writable & Verified' : 'Write Warning'}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {health?.persistenceMode === 'chrome_storage_and_idb'
+                ? 'Chrome extension storage'
+                : 'Preview localStorage'}{' '}
+              · {formattedStorage}
+            </span>
+          </div>
+
+          <div className="health-cell">
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>IndexedDB Vault &amp; Quota</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 700 }}>
+              <HardDrive size={15} color={health?.indexedDbHealthy ? 'var(--accent)' : 'var(--amber)'} />
+              {health ? (health.indexedDbHealthy ? 'ContextVaultDB Active' : 'Unavailable') : 'Checking...'}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {health?.quotaEstimateBytes
+                ? `${Math.round((health.quotaUsageBytes ?? 0) / 1024)} KB used of ${Math.round(health.quotaEstimateBytes / (1024 * 1024))} MB quota`
+                : `${store.workspaces.length} workspace(s) · ${health?.checkpointCount ?? 0} checkpoint(s)`}
+            </span>
+          </div>
+
+          <div className="health-cell">
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>Local Recovery Snapshot</span>
+            <span style={{ fontSize: 13.5, fontWeight: 700 }}>
+              {health?.lastLocalSnapshotAt ? formatRelativeTime(health.lastLocalSnapshotAt) : 'None yet'}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              Stays on this device ({store.recoveryRecords.length} record{store.recoveryRecords.length === 1 ? '' : 's'})
+            </span>
+          </div>
+
+          <div className="health-cell">
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>Portable JSON Export</span>
+            <span style={{ fontSize: 13.5, fontWeight: 700, color: health?.lastPortableExportAt ? 'var(--text-primary)' : 'var(--amber)' }}>
+              {health?.lastPortableExportAt ? formatRelativeTime(health.lastPortableExportAt) : 'Not exported yet'}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {health?.lastPortableExportAt
+                ? formatAbsoluteTime(health.lastPortableExportAt)
+                : 'Export JSON to keep an off-device copy'}
+            </span>
+          </div>
+        </div>
+
+        {health && health.warnings.length > 0 && (
+          <div className="banner banner-warning" style={{ marginTop: 10, alignItems: 'flex-start', flexDirection: 'column', gap: 4 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+              <AlertTriangle size={14} />
+              <span>Backup &amp; Integrity Notices</span>
+            </div>
+            {health.warnings.map((warn) => (
+              <div key={warn} style={{ fontSize: 12 }}>• {warn}</div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Section 0: Durable Park History & Undo Park */}
+      {store.parkOperations.length > 0 && (
+        <section style={{ marginBottom: 28 }}>
+          <h2 className="section-label">Parked Tasks &amp; Undo History</h2>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {store.parkOperations.slice(0, 8).map((op) => (
+              <div key={op.id} className="recovery-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className={`pill-status ${op.status === 'undone' ? 'active' : ''}`}>
+                        {op.status === 'undone' ? 'undone' : 'parked'}
+                      </span>
+                      <strong style={{ fontSize: 13.5 }}>{op.workspaceName}</strong>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }} title={formatAbsoluteTime(op.createdAt)}>
+                      Parked {formatRelativeTime(op.createdAt)} · {op.tabs.length} saved snapshot(s) · {op.closedTabCount} browser tab(s) closed
+                      {op.undoResultSummary ? ` · ${op.undoResultSummary}` : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {op.status === 'committed' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={undoingParkId === op.id}
+                        onClick={() => {
+                          setUndoingParkId(op.id);
+                          void undoPark(op.id).finally(() => setUndoingParkId(null));
+                        }}
+                      >
+                        <RotateCcw size={13} />
+                        {undoingParkId === op.id ? 'Reopening...' : 'Undo Park'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {importError && (
         <div className="banner banner-danger" role="alert">

@@ -1,7 +1,16 @@
-import React, { useRef, useState } from 'react';
-import { Check, Download, Plus, Shield, Trash2, Upload, X } from 'lucide-react';
-import { MotionMode, RestoreMode, ThemeMode, ThemePalette } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Cpu, Download, Plus, Shield, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import {
+  AiProviderMode,
+  AiSettings,
+  MotionMode,
+  RestoreMode,
+  ThemeMode,
+  ThemePalette,
+  UiDensity
+} from '../types';
 import { useContextApp } from '../hooks/useContextApp';
+import { AiCapabilityStatus, detectAiCapabilities } from '../../ai/aiProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 const THEME_SHOWCASE: Array<{
@@ -61,6 +70,7 @@ export const SettingsPage: React.FC = () => {
     updateSettings,
     excludeDomain,
     unexcludeDomain,
+    unexcludeTabUrl,
     exportData,
     importData,
     wipeAllData,
@@ -70,7 +80,29 @@ export const SettingsPage: React.FC = () => {
   const [confirmWipeOpen, setConfirmWipeOpen] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [domainInput, setDomainInput] = useState('');
+  const [aiCap, setAiCap] = useState<AiCapabilityStatus | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void detectAiCapabilities(store.settings.aiSettings).then((cap) => {
+      if (!cancelled) {
+        setAiCap(cap);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [store.settings.aiSettings]);
+
+  const updateAiSettings = (patch: Partial<AiSettings>) => {
+    void updateSettings({
+      aiSettings: {
+        ...store.settings.aiSettings,
+        ...patch
+      }
+    });
+  };
 
   const handleExport = () => {
     const json = exportData();
@@ -166,7 +198,7 @@ export const SettingsPage: React.FC = () => {
           </select>
         </div>
 
-        <div className="settings-row" style={{ paddingLeft: 0, paddingRight: 0, borderBottom: 'none' }}>
+        <div className="settings-row" style={{ paddingLeft: 0, paddingRight: 0 }}>
           <div>
             <div className="settings-row-title">Motion intensity</div>
             <p className="settings-row-desc">
@@ -183,6 +215,131 @@ export const SettingsPage: React.FC = () => {
             <option value="full">Full studio physics</option>
             <option value="reduced">Reduced motion</option>
           </select>
+        </div>
+
+        <div className="settings-row" style={{ paddingLeft: 0, paddingRight: 0, borderBottom: 'none' }}>
+          <div>
+            <div className="settings-row-title">Interface density</div>
+            <p className="settings-row-desc">
+              Switch between airy studio spacing and compact high-density rows for heavy tab sessions.
+            </p>
+          </div>
+          <select
+            className="select"
+            value={store.settings.uiDensity}
+            onChange={(e) => void updateSettings({ uiDensity: e.target.value as UiDensity })}
+            aria-label="Interface density"
+          >
+            <option value="comfortable">Comfortable</option>
+            <option value="compact">Compact</option>
+          </select>
+        </div>
+      </div>
+
+      <h2 className="section-label">AI Assistant (Optional &amp; Privacy-First)</h2>
+      <div className="settings-group">
+        <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div className="settings-row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Sparkles size={14} color="var(--accent)" />
+                <span>AI Re-entry Brief &amp; Capture Drafts</span>
+                <span className={`pill-status ${aiCap?.readyForInference ? 'active' : ''}`}>
+                  {aiCap?.readyForInference ? 'Ready' : store.settings.aiSettings.provider === 'disabled' ? 'Off (Local Deterministic)' : 'Unavailable'}
+                </span>
+              </div>
+              <p className="settings-row-desc">
+                100% optional. Context runs offline without AI. When enabled, URLs are redacted (tokens stripped), incognito and excluded tabs are omitted, and user notes are never overwritten.
+              </p>
+            </div>
+            <select
+              className="select"
+              value={store.settings.aiSettings.provider}
+              onChange={(e) => updateAiSettings({ provider: e.target.value as AiProviderMode })}
+              aria-label="AI provider"
+            >
+              <option value="disabled">Disabled (Deterministic only)</option>
+              <option value="chrome_builtin">Chrome Built-in AI (On-device)</option>
+              <option value="local_ollama">Local Ollama (Self-hosted)</option>
+              <option value="byo_openai">BYO OpenAI API Key (Consent required)</option>
+              <option value="byo_gemini">BYO Gemini API Key (Consent required)</option>
+            </select>
+          </div>
+
+          {aiCap?.reason && (
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', background: 'var(--bg-warm)', padding: '7px 10px', borderRadius: 'var(--radius-sm)' }}>
+              <Cpu size={12} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              {aiCap.reason}
+            </div>
+          )}
+
+          {store.settings.aiSettings.provider === 'local_ollama' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Ollama Endpoint
+                <input
+                  type="url"
+                  className="input"
+                  style={{ marginTop: 4 }}
+                  placeholder="http://localhost:11434"
+                  value={store.settings.aiSettings.ollamaEndpoint ?? 'http://localhost:11434'}
+                  onChange={(e) => updateAiSettings({ ollamaEndpoint: e.target.value })}
+                />
+              </label>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Model Name
+                <input
+                  type="text"
+                  className="input"
+                  style={{ marginTop: 4 }}
+                  placeholder="llama3.2"
+                  value={store.settings.aiSettings.ollamaModel ?? 'llama3.2'}
+                  onChange={(e) => updateAiSettings({ ollamaModel: e.target.value })}
+                />
+              </label>
+            </div>
+          )}
+
+          {(store.settings.aiSettings.provider === 'byo_openai' ||
+            store.settings.aiSettings.provider === 'byo_gemini') && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  API Key (kept local on this device)
+                  <input
+                    type="password"
+                    className="input"
+                    style={{ marginTop: 4 }}
+                    placeholder={store.settings.aiSettings.provider === 'byo_openai' ? 'sk-...' : 'AIza...'}
+                    value={store.settings.aiSettings.apiKey ?? ''}
+                    onChange={(e) => updateAiSettings({ apiKey: e.target.value })}
+                  />
+                </label>
+                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Model override (optional)
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ marginTop: 4 }}
+                    placeholder={store.settings.aiSettings.provider === 'byo_openai' ? 'gpt-4o-mini' : 'gemini-2.0-flash'}
+                    value={store.settings.aiSettings.customModel ?? ''}
+                    onChange={(e) => updateAiSettings({ customModel: e.target.value })}
+                  />
+                </label>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-primary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  className="tab-checkbox"
+                  checked={store.settings.aiSettings.externalConsentGranted}
+                  onChange={(e) => updateAiSettings({ externalConsentGranted: e.target.checked })}
+                />
+                <span>
+                  I explicitly consent to sending sanitized workspace titles, notes, and token-stripped URLs to this provider when I click Generate or Draft with AI.
+                </span>
+              </label>
+            </div>
+          )}
         </div>
       </div>
 
@@ -267,6 +424,31 @@ export const SettingsPage: React.FC = () => {
                   </button>
                 </span>
               ))}
+            </div>
+          )}
+
+          {(store.groupCorrections.excludedTabUrls?.length ?? 0) > 0 && (
+            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                Excluded individual tab URLs
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(store.groupCorrections.excludedTabUrls ?? []).map((url) => (
+                  <span key={url} className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }} title={url}>
+                      {url}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void unexcludeTabUrl(url)}
+                      aria-label={`Restore ${url} to grouping`}
+                      style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', display: 'inline-flex' }}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
           )}
         </div>

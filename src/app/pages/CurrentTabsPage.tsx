@@ -1,23 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Chrome,
+  EyeOff,
   FolderPlus,
   Layers,
+  Lock,
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
-  ShieldOff
+  ShieldOff,
+  Unlock,
+  X
 } from 'lucide-react';
 import { AutoGroup, LiveTab } from '../types';
 import { getTabSelectionKey } from '../../grouping/similarity';
-import { closeSpecificLiveTabs } from '../../browser/chromeClient';
+import { extractDomain } from '../../utils/url';
 import { useContextApp } from '../hooks/useContextApp';
 import { TabRow } from '../components/TabRow';
 import { AutoGroupCard } from '../components/AutoGroupCard';
 import { SaveWorkspaceModal } from '../components/SaveWorkspaceModal';
 import { EmptyState } from '../components/EmptyState';
-import { SleepingCatTabsIllustration } from '../components/Illustrations';
 
 type TabViewMode = 'groups' | 'windows';
 
@@ -30,6 +35,8 @@ export const CurrentTabsPage: React.FC = () => {
     permissionDenied,
     runtimeMode,
     saving,
+    recentParkBanner,
+    canUndoCorrection,
     refreshLiveTabs,
     grantTabsPermission,
     toggleTabSelection,
@@ -40,17 +47,27 @@ export const CurrentTabsPage: React.FC = () => {
     reassignTabToGroup,
     mergeAutoGroups,
     splitAutoGroup,
+    dismissAutoGroup,
+    excludeTab,
+    unexcludeTabUrl,
+    undoLastCorrection,
     applyGroupToChrome,
     excludeDomain,
     unexcludeDomain,
     updateSettings,
     createWorkspace,
     createThreadedWorkspace,
+    addTabsToWorkspace,
+    parkWorkspace,
+    undoPark,
+    dismissParkBanner,
     setActiveNav,
     setActiveWorkspaceId
   } = useContextApp();
 
   const [viewMode, setViewMode] = useState<TabViewMode>('groups');
+  const [inspectedGroupId, setInspectedGroupId] = useState<string | null>(null);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [modalInitialName, setModalInitialName] = useState('');
   const [modalTabs, setModalTabs] = useState<LiveTab[]>([]);
@@ -112,7 +129,39 @@ export const CurrentTabsPage: React.FC = () => {
     tabs: LiveTab[];
     groupsToSave?: AutoGroup[];
     parkAndClose?: boolean;
+    existingWorkspaceId?: string;
   }) => {
+    if (payload.parkAndClose) {
+      const parked = await parkWorkspace({
+        name: payload.name,
+        contextNote: payload.contextNote,
+        nextStep: payload.nextStep,
+        tabs: payload.tabs,
+        groupsToSave: payload.groupsToSave,
+        existingWorkspaceId: payload.existingWorkspaceId
+      });
+      if (parked) {
+        setSaveModalOpen(false);
+        setActiveNav('workspaces');
+        setActiveWorkspaceId(parked.workspace.id);
+      }
+      return;
+    }
+
+    if (payload.existingWorkspaceId) {
+      const sourceTabs =
+        payload.groupsToSave && payload.groupsToSave.length > 0
+          ? payload.groupsToSave.flatMap((g) => g.tabs)
+          : payload.tabs;
+      const ok = await addTabsToWorkspace(payload.existingWorkspaceId, sourceTabs);
+      if (ok) {
+        setSaveModalOpen(false);
+        setActiveNav('workspaces');
+        setActiveWorkspaceId(payload.existingWorkspaceId);
+      }
+      return;
+    }
+
     const created = payload.groupsToSave && payload.groupsToSave.length > 0
       ? await createThreadedWorkspace({
           name: payload.name,
@@ -123,97 +172,140 @@ export const CurrentTabsPage: React.FC = () => {
       : await createWorkspace(payload);
 
     if (created) {
-      if (payload.parkAndClose) {
-        const tabsToClose =
-          payload.groupsToSave && payload.groupsToSave.length > 0
-            ? payload.groupsToSave.flatMap((g) => g.tabs)
-            : payload.tabs;
-        await closeSpecificLiveTabs(tabsToClose);
-        await refreshLiveTabs();
-      }
       setSaveModalOpen(false);
       setActiveNav('workspaces');
       setActiveWorkspaceId(created.id);
     }
   };
 
+  const inspectedGroup = useMemo(
+    () =>
+      !inspectorCollapsed && inspectedGroupId
+        ? grouping.groups.find((g) => g.id === inspectedGroupId) ?? null
+        : null,
+    [grouping.groups, inspectedGroupId, inspectorCollapsed]
+  );
+
+  const matchingWorkspaceForInspected = useMemo(() => {
+    if (!inspectedGroup) return null;
+    const grpDomains = new Set(inspectedGroup.tabs.map((t) => extractDomain(t.url).toLowerCase()));
+    return (
+      store.workspaces.find((ws) =>
+        ws.tabs.some((st) => grpDomains.has(extractDomain(st.url).toLowerCase()))
+      ) ?? null
+    );
+  }, [inspectedGroup, store.workspaces]);
+
   return (
     <div className="page-container">
-      {/* Editorial Illustrated Hero */}
-      <section className="hero-banner" aria-label="Current Tabs overview">
-        <div className="hero-copy">
-          <div className="eyebrow-pill" style={{ marginBottom: 12 }}>
-            <span
-              className="pulse-dot"
-              style={store.settings.discoveryPaused ? { background: 'var(--warning-text)' } : undefined}
-              aria-hidden="true"
-            />
-            <span>
+      {/* Compact Content-First Live Desk Header */}
+      <header className="desk-header" aria-label="Live Desk overview">
+        <div>
+          <div className="desk-title-row">
+            <h1 className="page-title" style={{ fontSize: 22, margin: 0 }}>
+              Live Desk
+            </h1>
+            <span className="pill-status status-active">
+              <span
+                className="pulse-dot"
+                style={store.settings.discoveryPaused ? { background: 'var(--warning-text)' } : undefined}
+                aria-hidden="true"
+              />
               {store.settings.discoveryPaused
                 ? 'Discovery paused'
                 : runtimeMode === 'preview'
-                  ? `Preview mode · ${discoverableCount} simulated tabs across ${activeWindowCount} windows`
-                  : `Live browser sync · ${discoverableCount} tabs across ${activeWindowCount} window${activeWindowCount === 1 ? '' : 's'}`}
+                  ? `Preview mode · ${discoverableCount} simulated tabs · ${activeWindowCount} windows`
+                  : `${discoverableCount} tabs · ${activeWindowCount} window${activeWindowCount === 1 ? '' : 's'}`}
             </span>
           </div>
-
-          <h1 className="hero-title">
-            Live tabs,{' '}
-            <span className="title-accent-italic">automatically organised.</span>
-          </h1>
-          <p className="hero-desc">
+          <p className="page-subtitle" style={{ margin: '4px 0 0', fontSize: 13 }}>
             {runtimeMode === 'preview'
-              ? 'Simulated multi-window browser inventory shown for preview. Live Chrome tabs sync automatically when installed.'
-              : 'Context discovers open tabs across your windows in real time and clusters related work without touching your Chrome tabs.'}
+              ? 'Simulated multi-window browser inventory shown outside Chrome. Groups stay non-destructive.'
+              : 'Real-time cross-window tab discovery and explainable clustering. Unrelated Chrome windows stay untouched.'}
           </p>
+        </div>
 
-          <div className="hero-actions">
-            {grouping.groups.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleSaveAllGroups}
-              >
-                <FolderPlus size={14} />
-                Save all groups ({grouping.groups.length})
-                <ArrowRight size={14} className="btn-arrow" />
-              </button>
-            )}
-
+        <div className="header-actions" style={{ alignItems: 'center' }}>
+          {grouping.groups.length > 0 && (
             <button
               type="button"
-              className={`btn ${grouping.groups.length === 0 ? 'btn-primary' : ''}`}
-              disabled={selectedTabs.length === 0}
-              onClick={handleOpenSaveFromSelection}
+              className="btn btn-primary btn-sm"
+              onClick={handleSaveAllGroups}
             >
-              Save as workspace{selectedTabs.length > 0 ? ` (${selectedTabs.length})` : ''}
+              <FolderPlus size={14} />
+              Save all groups ({grouping.groups.length})
+              <ArrowRight size={13} className="btn-arrow" />
             </button>
+          )}
 
+          <button
+            type="button"
+            className={`btn btn-sm ${grouping.groups.length === 0 ? 'btn-primary' : ''}`}
+            disabled={selectedTabs.length === 0}
+            onClick={handleOpenSaveFromSelection}
+          >
+            Save as workspace{selectedTabs.length > 0 ? ` (${selectedTabs.length})` : ''}
+          </button>
+
+          {canUndoCorrection && (
             <button
               type="button"
-              className="btn"
-              onClick={() => void updateSettings({ discoveryPaused: !store.settings.discoveryPaused })}
-              title={store.settings.discoveryPaused ? 'Resume live discovery' : 'Pause automatic browser discovery'}
+              className="btn btn-sm"
+              onClick={() => void undoLastCorrection()}
+              title="Undo the most recent group rename, lock, split, merge, or dismiss"
             >
-              {store.settings.discoveryPaused ? <Play size={14} /> : <Pause size={14} />}
-              {store.settings.discoveryPaused ? 'Resume discovery' : 'Pause'}
+              <RotateCcw size={13} />
+              Undo edit
             </button>
+          )}
 
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void updateSettings({ discoveryPaused: !store.settings.discoveryPaused })}
+            title={store.settings.discoveryPaused ? 'Resume live discovery' : 'Pause automatic browser discovery'}
+          >
+            {store.settings.discoveryPaused ? <Play size={13} /> : <Pause size={13} />}
+            {store.settings.discoveryPaused ? 'Resume discovery' : 'Pause'}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void refreshLiveTabs()}
+            title="Reconcile with current browser state"
+            aria-label="Reconcile live tabs"
+          >
+            <RefreshCw size={14} />
+          </button>
+        </div>
+      </header>
+
+      {recentParkBanner && recentParkBanner.status === 'committed' && (
+        <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <span>
+            <strong>Parked &ldquo;{recentParkBanner.workspaceName}&rdquo;</strong> · Closed {recentParkBanner.closedTabCount} saved tab(s) cleanly without touching other windows.
+          </span>
+          <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              className="btn btn-ghost"
-              onClick={() => void refreshLiveTabs()}
-              title="Reconcile with current browser state"
+              className="btn btn-sm btn-primary"
+              onClick={() => void undoPark(recentParkBanner.id)}
             >
-              <RefreshCw size={14} />
+              <RotateCcw size={13} />
+              Undo Park
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={dismissParkBanner}
+              aria-label="Dismiss Park notice"
+            >
+              <X size={13} />
             </button>
           </div>
         </div>
-
-        <div className="hero-visual">
-          <SleepingCatTabsIllustration />
-        </div>
-      </section>
+      )}
 
       {permissionDenied ? (
         <EmptyState
@@ -298,92 +390,210 @@ export const CurrentTabsPage: React.FC = () => {
           </div>
 
           {viewMode === 'groups' ? (
-            <>
-              {grouping.groups.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 24 }}>
-                  {grouping.groups.map((group) => (
-                    <AutoGroupCard
-                      key={group.id}
-                      group={group}
-                      otherGroups={grouping.groups.filter((g) => g.id !== group.id)}
-                      selectedTabKeys={selectedTabKeys}
-                      onToggleSelectTab={toggleTabSelection}
-                      onSelectGroupTabs={(g) => selectTabsByKeys(g.tabKeys)}
-                      onSaveGroup={handleSaveSingleGroup}
-                      onRenameGroup={renameAutoGroup}
-                      onToggleLock={toggleLockAutoGroup}
-                      onSplitGroup={splitAutoGroup}
-                      onMergeInto={mergeAutoGroups}
-                      onReassignTab={reassignTabToGroup}
-                      onExcludeDomain={excludeDomain}
-                      onApplyToChrome={applyGroupToChrome}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="banner" style={{ marginBottom: 20 }}>
-                  No strong topic clusters detected right now. Open related pages or select tabs manually below to save a workspace.
-                </div>
-              )}
-
-              {/* Unsorted Bucket — Ambiguous or single unrelated tabs are never hidden or forced */}
-              {grouping.unsortedTabs.length > 0 && (
-                <section className="window-group" aria-label="Unsorted tabs">
-                  <div className="window-header">
-                    <span className="section-label" style={{ margin: 0 }}>
-                      Unsorted ({grouping.unsortedTabs.length}) · Ambiguous or standalone tabs
-                    </span>
-                  </div>
-
-                  <div className="tab-list">
-                    {grouping.unsortedTabs.map((tab) => {
-                      const key = getTabSelectionKey(tab);
-                      return (
-                        <TabRow
-                          key={key}
-                          title={tab.title}
-                          url={tab.url}
-                          faviconUrl={tab.faviconUrl}
-                          pinned={tab.pinned}
-                          isDuplicate={tab.isDuplicate}
-                          selectable
-                          selected={selectedTabKeys.has(key)}
-                          onToggleSelect={() => toggleTabSelection(key)}
-                          actionSlot={
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <span className="badge">W{tab.windowIndex}</span>
-                              <select
-                                className="select"
-                                style={{ padding: '3px 20px 3px 8px', fontSize: 11.5 }}
-                                value=""
-                                aria-label={`Assign ${tab.title}`}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  if (!val) return;
-                                  if (val === '__EXCLUDE_DOMAIN__') {
-                                    void excludeDomain(tab.domain);
-                                  } else {
-                                    void reassignTabToGroup(tab, val);
-                                  }
-                                }}
-                              >
-                                <option value="">Assign...</option>
-                                {grouping.groups.map((g) => (
-                                  <option key={g.id} value={g.name}>
-                                    Add to {g.name}
-                                  </option>
-                                ))}
-                                <option value="__EXCLUDE_DOMAIN__">Exclude {tab.domain}</option>
-                              </select>
-                            </div>
+            <div className={`desk-split ${inspectedGroup ? 'with-inspector' : ''}`}>
+              <div>
+                {grouping.groups.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 24 }}>
+                    {grouping.groups.map((group) => (
+                      <AutoGroupCard
+                        key={group.id}
+                        group={group}
+                        otherGroups={grouping.groups.filter((g) => g.id !== group.id)}
+                        selectedTabKeys={selectedTabKeys}
+                        isInspected={inspectedGroup?.id === group.id}
+                        onInspect={(g) => {
+                          if (inspectedGroupId === g.id && !inspectorCollapsed) {
+                            setInspectorCollapsed(true);
+                          } else {
+                            setInspectedGroupId(g.id);
+                            setInspectorCollapsed(false);
                           }
-                        />
-                      );
-                    })}
+                        }}
+                        onToggleSelectTab={toggleTabSelection}
+                        onSelectGroupTabs={(g) => selectTabsByKeys(g.tabKeys)}
+                        onSaveGroup={handleSaveSingleGroup}
+                        onRenameGroup={renameAutoGroup}
+                        onToggleLock={toggleLockAutoGroup}
+                        onSplitGroup={splitAutoGroup}
+                        onDismissGroup={dismissAutoGroup}
+                        onMergeInto={mergeAutoGroups}
+                        onReassignTab={reassignTabToGroup}
+                        onExcludeTab={excludeTab}
+                        onExcludeDomain={excludeDomain}
+                        onApplyToChrome={applyGroupToChrome}
+                      />
+                    ))}
                   </div>
-                </section>
+                ) : (
+                  <div className="banner" style={{ marginBottom: 20 }}>
+                    No strong topic clusters detected right now. Open related pages or select tabs manually below to save a workspace.
+                  </div>
+                )}
+
+                {/* Unsorted Bucket */}
+                {grouping.unsortedTabs.length > 0 && (
+                  <section className="window-group" aria-label="Unsorted tabs">
+                    <div className="window-header">
+                      <span className="section-label" style={{ margin: 0 }}>
+                        Unsorted ({grouping.unsortedTabs.length}) · Ambiguous or standalone tabs
+                      </span>
+                    </div>
+
+                    <div className="tab-list">
+                      {grouping.unsortedTabs.map((tab) => {
+                        const key = getTabSelectionKey(tab);
+                        return (
+                          <TabRow
+                            key={key}
+                            title={tab.title}
+                            url={tab.url}
+                            faviconUrl={tab.faviconUrl}
+                            pinned={tab.pinned}
+                            isDuplicate={tab.isDuplicate}
+                            selectable
+                            selected={selectedTabKeys.has(key)}
+                            onToggleSelect={() => toggleTabSelection(key)}
+                            actionSlot={
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <span className="badge">W{tab.windowIndex}</span>
+                                <select
+                                  className="select"
+                                  style={{ padding: '3px 20px 3px 8px', fontSize: 11.5 }}
+                                  value=""
+                                  aria-label={`Assign ${tab.title}`}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (!val) return;
+                                    if (val === '__EXCLUDE_DOMAIN__') {
+                                      void excludeDomain(tab.domain);
+                                    } else if (val === '__EXCLUDE_TAB__') {
+                                      void excludeTab(tab);
+                                    } else {
+                                      void reassignTabToGroup(tab, val);
+                                    }
+                                  }}
+                                >
+                                  <option value="">Assign...</option>
+                                  {grouping.groups.map((g) => (
+                                    <option key={g.id} value={g.name}>
+                                      Add to {g.name}
+                                    </option>
+                                  ))}
+                                  <option value="__EXCLUDE_TAB__">Exclude this tab</option>
+                                  <option value="__EXCLUDE_DOMAIN__">Exclude {tab.domain}</option>
+                                </select>
+                              </div>
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </div>
+
+              {/* Collapsible Contextual Group Inspector */}
+              {inspectedGroup && (
+                <aside className="group-inspector" aria-label="Group contextual inspector">
+                  <div className="inspector-header">
+                    <div>
+                      <div className="inspector-label">Group Inspector</div>
+                      <h3 style={{ margin: '4px 0 0', fontSize: 16 }}>{inspectedGroup.name}</h3>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setInspectorCollapsed(true)}
+                      aria-label="Close inspector"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+
+                  <div className="inspector-section">
+                    <span className="inspector-label">Why grouped</span>
+                    <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                      {inspectedGroup.reason}
+                    </p>
+                  </div>
+
+                  <div className="inspector-section">
+                    <span className="inspector-label">Matching signals</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                      {inspectedGroup.signals.map((sig) => (
+                        <span key={sig} className="signal-tag">{sig}</span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="inspector-section">
+                    <span className="inspector-label">Window distribution</span>
+                    <div style={{ fontSize: 12.5 }}>
+                      {inspectedGroup.tabs.length} tabs across{' '}
+                      {Array.from(new Set(inspectedGroup.tabs.map((t) => `W${t.windowIndex}`))).join(', ')}
+                    </div>
+                  </div>
+
+                  {matchingWorkspaceForInspected && (
+                    <div className="inspector-section" style={{ padding: 10, background: 'var(--bg-warm)', borderRadius: 8 }}>
+                      <span className="inspector-label">Related saved workspace</span>
+                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {matchingWorkspaceForInspected.name}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        onClick={() =>
+                          void addTabsToWorkspace(matchingWorkspaceForInspected.id, inspectedGroup.tabs)
+                        }
+                      >
+                        Add {inspectedGroup.tabs.length} tabs to this workspace
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="inspector-section" style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 10 }}>
+                    <span className="inspector-label">Quick Actions</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => handleSaveSingleGroup(inspectedGroup)}
+                      >
+                        <FolderPlus size={13} />
+                        Save as Workspace
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void applyGroupToChrome(inspectedGroup)}
+                      >
+                        <Chrome size={13} />
+                        Group in Chrome
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void toggleLockAutoGroup(inspectedGroup)}
+                      >
+                        {inspectedGroup.locked ? <Unlock size={13} /> : <Lock size={13} />}
+                        {inspectedGroup.locked ? 'Unlock Group' : 'Lock Group'}
+                      </button>
+                      {!inspectedGroup.locked && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => void dismissAutoGroup(inspectedGroup)}
+                        >
+                          <EyeOff size={13} />
+                          Dismiss Suggestion
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </aside>
               )}
-            </>
+            </div>
           ) : (
             /* By Window Inventory */
             windowsMap.map(([windowId, group]) => {
@@ -466,22 +676,29 @@ export const CurrentTabsPage: React.FC = () => {
                       }
                     />
                   ))}
-                  {grouping.excludedTabs.map((tab) => (
-                    <TabRow
-                      key={getTabSelectionKey(tab)}
-                      title={tab.title}
-                      url={tab.url}
-                      actionSlot={
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => void unexcludeDomain(tab.domain)}
-                        >
-                          Restore {tab.domain}
-                        </button>
-                      }
-                    />
-                  ))}
+                  {grouping.excludedTabs.map((tab) => {
+                    const domExcluded = store.settings.excludedDomains.includes(
+                      tab.domain.toLowerCase().replace(/^www\./, '')
+                    );
+                    return (
+                      <TabRow
+                        key={getTabSelectionKey(tab)}
+                        title={tab.title}
+                        url={tab.url}
+                        actionSlot={
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              void (domExcluded ? unexcludeDomain(tab.domain) : unexcludeTabUrl(tab.url))
+                            }
+                          >
+                            {domExcluded ? `Restore ${tab.domain}` : 'Restore tab'}
+                          </button>
+                        }
+                      />
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -518,6 +735,9 @@ export const CurrentTabsPage: React.FC = () => {
         initialName={modalInitialName}
         tabs={modalTabs}
         groupsToSave={modalGroups}
+        existingWorkspaces={store.workspaces}
+        aiSettings={store.settings.aiSettings}
+        excludedDomains={store.settings.excludedDomains}
         saving={saving}
         onClose={() => setSaveModalOpen(false)}
         onSave={handleSaveWorkspace}

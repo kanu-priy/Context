@@ -4,6 +4,63 @@ export type ThemePalette = 'studio' | 'orbit' | 'greenhouse' | 'archive';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ResolvedThemeMode = 'light' | 'dark';
 export type MotionMode = 'full' | 'reduced' | 'system';
+export type UiDensity = 'comfortable' | 'compact';
+
+export type ChromeTabGroupColor =
+  | 'grey'
+  | 'blue'
+  | 'red'
+  | 'yellow'
+  | 'green'
+  | 'pink'
+  | 'purple'
+  | 'cyan'
+  | 'orange';
+
+export type AiProviderMode =
+  | 'disabled'
+  | 'chrome_builtin'
+  | 'local_ollama'
+  | 'byo_openai'
+  | 'byo_gemini';
+
+export interface AiSettings {
+  provider: AiProviderMode;
+  externalConsentGranted: boolean;
+  ollamaEndpoint?: string;
+  ollamaModel?: string;
+  apiKey?: string;
+  customModel?: string;
+}
+
+export interface AiEvidenceItem {
+  id: string;
+  sourceType: 'note' | 'next_step' | 'checkpoint' | 'checkpoint_diff' | 'drift' | 'activity' | 'tab';
+  label: string;
+  detail: string;
+  reliability: 'verified' | 'inferred' | 'recommendation';
+}
+
+export interface AiReentryBrief {
+  workspaceId: string;
+  generatedAt: number;
+  providerUsed: AiProviderMode | 'deterministic';
+  whereYouStopped: string;
+  whatChanged: string[];
+  whatsStillPending: string[];
+  suggestedNextAction: string;
+  evidence: AiEvidenceItem[];
+  unavailableNotes?: string[];
+  isFallback: boolean;
+}
+
+export interface AiDraftCapture {
+  suggestedName: string;
+  whereLeftOff: string;
+  nextStep: string;
+  providerUsed: AiProviderMode | 'deterministic';
+  isFallback: boolean;
+}
 
 export type RestoreMode = 'new-window' | 'current-window';
 export type WorkspaceStatus = 'active' | 'paused' | 'completed' | 'archived';
@@ -24,6 +81,7 @@ export interface SavedTab {
 export interface WorkspaceThread {
   id: string;
   name: string;
+  color?: ChromeTabGroupColor;
   reason?: string;
   tabIds: string[];
   notes?: {
@@ -70,6 +128,8 @@ export interface UserSettings {
   themePalette: ThemePalette;
   theme: ThemeMode;
   motionMode: MotionMode;
+  uiDensity: UiDensity;
+  aiSettings: AiSettings;
   restoreMode: RestoreMode;
   skipAlreadyOpenTabs: boolean;
   lazyLoadOnRestore: boolean;
@@ -98,13 +158,57 @@ export interface GroupCorrections {
   renamedSignatures: Record<string, string>;
   /** Explicit user-locked groups preserved across incremental updates & browser restarts */
   lockedGroups: LockedGroupSnapshot[];
+  /** Individual tab URLs excluded from automatic grouping without excluding the full domain */
+  excludedTabUrls?: string[];
+  /** Group signatures dismissed by the user (route into Unsorted unless locked/reassigned) */
+  dismissedSignatures?: string[];
 }
 
 export type RecoveryRecordType =
   | 'rolling_crash_guard'
   | 'pre_restore'
+  | 'park_snapshot'
   | 'deleted_workspace'
   | 'pre_import';
+
+export interface ParkedTabSnapshot {
+  url: string;
+  title: string;
+  faviconUrl?: string;
+  position: number;
+  pinned: boolean;
+  active: boolean;
+  originalWindowId: number;
+  windowIndex: number;
+  threadId?: string;
+}
+
+export interface ParkOperation {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  checkpointId?: string;
+  status: 'committed' | 'undone';
+  tabs: ParkedTabSnapshot[];
+  closedTabCount: number;
+  createdAt: number;
+  undoneAt?: number;
+  undoResultSummary?: string;
+}
+
+export interface BackupHealthReport {
+  primaryStorageHealthy: boolean;
+  indexedDbHealthy: boolean;
+  persistenceMode: 'chrome_storage_and_idb' | 'preview_localstorage_and_idb';
+  usedBytes: number | null;
+  quotaEstimateBytes: number | null;
+  quotaUsageBytes: number | null;
+  lastLocalSnapshotAt: number | null;
+  lastPortableExportAt: number | null;
+  workspaceCount: number;
+  checkpointCount: number;
+  warnings: string[];
+}
 
 export interface RecoveryRecord {
   id: string;
@@ -146,6 +250,9 @@ export interface ActivityEvent {
     | 'workspace_updated'
     | 'workspace_deleted'
     | 'workspace_restored'
+    | 'workspace_parked'
+    | 'workspace_park_undone'
+    | 'drift_folded'
     | 'recovery_restored'
     | 'checkpoint_created'
     | 'checkpoint_rolled_back'
@@ -158,6 +265,21 @@ export interface ActivityEvent {
 
 export type DuplicatePolicy = 'separate_copies' | 'skip_existing' | 'reassemble_window';
 export type RestoreLayoutMode = 'single_new_window' | 'original_windows';
+export type RestoreGroupingStrategy = 'preserve_grouping' | 'plain_tabs' | 'original_windows';
+
+export interface RestoreThreadVerification {
+  threadId: string;
+  threadName: string;
+  color?: ChromeTabGroupColor;
+  expectedCount: number;
+  openedCount: number;
+  groupedCount: number;
+  pinnedCount: number;
+  nativeGroupId?: number;
+  nativeGroupCreated: boolean;
+  status: 'verified' | 'partial' | 'plain_tabs' | 'unavailable';
+  note?: string;
+}
 
 export type RestoreRunStatus =
   | 'preparing'
@@ -173,8 +295,11 @@ export interface RestoreRunCreatedTab {
   savedTabId: string;
   browserTabId: number;
   windowId: number;
+  threadId?: string;
+  nativeGroupId?: number;
   url: string;
   title: string;
+  pinned?: boolean;
   loadingState: 'created' | 'loading' | 'complete';
   createdAt: number;
 }
@@ -196,7 +321,9 @@ export interface RestoreRun {
   duplicatePolicy: DuplicatePolicy;
   layoutMode: RestoreLayoutMode;
   applyChromeTabGroups: boolean;
+  groupingStrategy?: RestoreGroupingStrategy;
   chromeGroupsUnavailableReason?: string;
+  threadVerificationReport?: RestoreThreadVerification[];
   plannedTabIds: string[];
   targetWindowIds: number[];
   createdTabIds: RestoreRunCreatedTab[];
@@ -249,7 +376,9 @@ export interface ContextStoreV2 {
   recoveryRecords: RecoveryRecord[];
   restoreOperations: RestoreOperation[];
   restoreRuns: RestoreRun[];
+  parkOperations: ParkOperation[];
   activityEvents: ActivityEvent[];
+  lastPortableExportAt?: number;
 }
 
 export type ContextStore = ContextStoreV2;

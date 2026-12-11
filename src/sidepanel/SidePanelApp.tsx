@@ -9,9 +9,10 @@ import {
   Lock,
   Play,
   Plus,
+  RotateCcw,
   Unlock
 } from 'lucide-react';
-import { AutoGroup, ContextStore, LiveTab, Workspace } from '../app/types';
+import { AutoGroup, ContextStore, LiveTab, ParkOperation, Workspace } from '../app/types';
 import {
   checkIncognitoAccess,
   focusLiveChromeTab,
@@ -25,10 +26,12 @@ import { createEmptyStore } from '../storage/schema';
 import { loadStore, saveStore, subscribeStoreSync } from '../storage/storageService';
 import {
   addTabsToWorkspaceInStore,
+  appendActivityEvent,
+  markParkOperationUndoneInStore,
   markWorkspaceOpenedInStore,
   updateWorkspaceInStore
 } from '../workspace/workspaceService';
-import { restoreWorkspace } from '../workspace/restoreService';
+import { restoreWorkspace, undoParkOperation } from '../workspace/restoreService';
 import { computeWorkspaceDrift } from '../workspace/driftDetector';
 import { ContextLeafLogo } from '../app/components/Illustrations';
 import { resolveThemeMode } from '../app/hooks/useContextApp';
@@ -57,6 +60,7 @@ export const SidePanelApp: React.FC = () => {
       setStore(loaded);
       document.documentElement.setAttribute('data-palette', loaded.settings.themePalette);
       document.documentElement.setAttribute('data-theme', resolveThemeMode(loaded.settings.theme));
+      document.documentElement.setAttribute('data-density', loaded.settings.uiDensity ?? 'comfortable');
 
       const preferredWs = loaded.workspaces[0]?.id ?? '';
       setPinnedWorkspaceId((prev) =>
@@ -146,6 +150,40 @@ export const SidePanelApp: React.FC = () => {
     setStore(saved);
     setStatusMsg(`Added "${tab.title}" to ${pinnedWorkspace.name}`);
     setTimeout(() => setStatusMsg(null), 2400);
+  };
+
+  const handleFoldDriftedTabs = async (workspaceId: string) => {
+    const ws = store.workspaces.find((w) => w.id === workspaceId);
+    if (!ws) return;
+    const drift = computeWorkspaceDrift(ws, liveTabs);
+    if (drift.newRelatedTabs.length === 0) return;
+    const next = appendActivityEvent(
+      addTabsToWorkspaceInStore(store, ws.id, drift.newRelatedTabs),
+      {
+        eventType: 'drift_folded',
+        entityId: ws.id,
+        summary: `Folded ${drift.newRelatedTabs.length} drifted tab(s) into "${ws.name}"`
+      }
+    );
+    const saved = await saveStore(next);
+    setStore(saved);
+    setStatusMsg(`Folded +${drift.newRelatedTabs.length} drifted tab(s) into ${ws.name}`);
+    setTimeout(() => setStatusMsg(null), 2600);
+  };
+
+  const latestCommittedPark = useMemo(
+    () => store.parkOperations.find((p) => p.status === 'committed') ?? null,
+    [store.parkOperations]
+  );
+
+  const handleUndoPark = async (op: ParkOperation) => {
+    const res = await undoParkOperation(op);
+    if (res.ok) {
+      const saved = await saveStore(markParkOperationUndoneInStore(store, op.id, res.message));
+      setStore(saved);
+    }
+    setStatusMsg(res.message);
+    setTimeout(() => setStatusMsg(null), 3000);
   };
 
   const handleResumePinned = async () => {
@@ -359,11 +397,14 @@ export const SidePanelApp: React.FC = () => {
               pinnedWorkspace={pinnedWorkspace}
               workspaces={store.workspaces}
               liveTabs={liveTabs}
+              latestPark={latestCommittedPark}
               onSelectWorkspace={setPinnedWorkspaceId}
               onSave={(note, nextStepVal) =>
                 void handleSaveBrief(pinnedWorkspace.id, note, nextStepVal)
               }
               onResume={() => void handleResumePinned()}
+              onFoldDrift={() => void handleFoldDriftedTabs(pinnedWorkspace.id)}
+              onUndoPark={(op) => void handleUndoPark(op)}
             />
           ) : null}
         </div>
@@ -376,18 +417,24 @@ interface SidePanelBriefFormProps {
   pinnedWorkspace: Workspace;
   workspaces: Workspace[];
   liveTabs: LiveTab[];
+  latestPark: ParkOperation | null;
   onSelectWorkspace: (id: string) => void;
   onSave: (note: string, nextStep: string) => void;
   onResume: () => void;
+  onFoldDrift: () => void;
+  onUndoPark: (op: ParkOperation) => void;
 }
 
 const SidePanelBriefForm: React.FC<SidePanelBriefFormProps> = ({
   pinnedWorkspace,
   workspaces,
   liveTabs,
+  latestPark,
   onSelectWorkspace,
   onSave,
-  onResume
+  onResume,
+  onFoldDrift,
+  onUndoPark
 }) => {
   const [noteDraft, setNoteDraft] = useState(pinnedWorkspace.contextNote);
   const [nextDraft, setNextDraft] = useState(pinnedWorkspace.nextStep);
@@ -405,6 +452,20 @@ const SidePanelBriefForm: React.FC<SidePanelBriefFormProps> = ({
       className="surface-card"
       style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}
     >
+      {latestPark && (
+        <div
+          className="banner banner-info"
+          style={{ marginBottom: 0, padding: '6px 9px', fontSize: 11.5, justifyContent: 'space-between', gap: 6 }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            Parked &ldquo;{latestPark.workspaceName}&rdquo;
+          </span>
+          <button type="button" className="btn btn-xs" onClick={() => onUndoPark(latestPark)}>
+            <RotateCcw size={11} />
+            Undo
+          </button>
+        </div>
+      )}
       <label style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
         Pinned Workspace
         <select
@@ -422,9 +483,19 @@ const SidePanelBriefForm: React.FC<SidePanelBriefFormProps> = ({
       </label>
 
       {drift.hasDrift && (
-        <div className="pill-status status-active" style={{ justifyContent: 'center', padding: '4px 8px' }}>
-          Live Drift: {drift.openMatches.length} open
-          {drift.newRelatedTabs.length > 0 ? ` · +${drift.newRelatedTabs.length} new matching tab(s)` : ''}
+        <div
+          className="pill-status status-active"
+          style={{ justifyContent: 'space-between', padding: '5px 8px', gap: 6, flexWrap: 'wrap' }}
+        >
+          <span>
+            Live Drift: {drift.openMatches.length} open
+            {drift.newRelatedTabs.length > 0 ? ` · +${drift.newRelatedTabs.length} new` : ''}
+          </span>
+          {drift.newRelatedTabs.length > 0 && (
+            <button type="button" className="btn btn-xs" onClick={onFoldDrift}>
+              Fold +{drift.newRelatedTabs.length}
+            </button>
+          )}
         </div>
       )}
 

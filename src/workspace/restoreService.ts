@@ -1,14 +1,18 @@
 import {
+  ChromeTabGroupColor,
   DuplicatePolicy,
   FailedTabRestore,
   LiveTab,
   OpenTabMatchInfo,
+  ParkOperation,
   PreflightTabInspection,
+  RestoreGroupingStrategy,
   RestoreLayoutMode,
   RestoreMode,
   RestorePreflightReport,
   RestoreResult,
   RestoreRun,
+  RestoreThreadVerification,
   SavedTab,
   Workspace
 } from '../app/types';
@@ -24,6 +28,7 @@ import {
 const activeRestores = new Set<string>();
 const activeRunIds = new Map<string, string>(); // workspaceId -> runId
 const stopRequestedRunIds = new Set<string>();
+const activeUndoParks = new Set<string>();
 
 export interface RestoreOptions {
   mode: RestoreMode;
@@ -254,6 +259,7 @@ export interface JournaledRestoreInput {
   perTabDuplicateOverride?: Record<string, 'open_copy' | 'skip'>;
   layoutMode: RestoreLayoutMode;
   applyChromeTabGroups: boolean;
+  groupingStrategy?: RestoreGroupingStrategy;
   onProgress?: (run: RestoreRun) => Promise<void> | void;
   existingInterruptedRun?: RestoreRun;
 }
@@ -272,6 +278,14 @@ export async function executeJournaledRestore(
   input: JournaledRestoreInput
 ): Promise<RestoreRun> {
   const { workspace, checkpointId, duplicatePolicy, layoutMode, applyChromeTabGroups, onProgress } = input;
+  const effectiveStrategy: RestoreGroupingStrategy =
+    input.groupingStrategy ??
+    (layoutMode === 'original_windows'
+      ? 'original_windows'
+      : applyChromeTabGroups
+        ? 'preserve_grouping'
+        : 'plain_tabs');
+  const shouldGroupInChrome = effectiveStrategy !== 'plain_tabs' && applyChromeTabGroups;
 
   if (activeRestores.has(workspace.id)) {
     throw new Error(`A restore operation is already active for "${workspace.name}".`);
@@ -310,7 +324,8 @@ export async function executeJournaledRestore(
         status: 'preparing',
         duplicatePolicy,
         layoutMode,
-        applyChromeTabGroups,
+        applyChromeTabGroups: shouldGroupInChrome,
+        groupingStrategy: effectiveStrategy,
         plannedTabIds: pinnedOrdered.map((t) => t.id),
         targetWindowIds: [],
         createdTabIds: [],
@@ -468,6 +483,8 @@ export async function executeJournaledRestore(
             savedTabId: tab.id,
             browserTabId: existingOpenTabId,
             windowId: targetWinId ?? 0,
+            threadId: tab.threadId,
+            pinned: tab.pinned,
             url: urlCheck.normalizedUrl,
             title: tab.title,
             loadingState: 'complete',
@@ -490,6 +507,8 @@ export async function executeJournaledRestore(
             savedTabId: tab.id,
             browserTabId: 9000 + i,
             windowId: 1,
+            threadId: tab.threadId,
+            pinned: tab.pinned,
             url: urlCheck.normalizedUrl,
             title: tab.title,
             loadingState: 'created',
@@ -543,6 +562,8 @@ export async function executeJournaledRestore(
             savedTabId: tab.id,
             browserTabId: createdTabId,
             windowId: targetWinId,
+            threadId: tab.threadId,
+            pinned: tab.pinned,
             url: urlCheck.normalizedUrl,
             title: tab.title,
             loadingState:
@@ -566,6 +587,8 @@ export async function executeJournaledRestore(
             savedTabId: tab.id,
             browserTabId: createdTabId,
             windowId: targetWinId,
+            threadId: tab.threadId,
+            pinned: tab.pinned,
             url: urlCheck.normalizedUrl,
             title: tab.title,
             loadingState:
@@ -592,13 +615,21 @@ export async function executeJournaledRestore(
     }
 
     // Rebuild saved Threads as native Chrome Tab Groups when requested and permitted
-    if (isChromeExtensionContext() && applyChromeTabGroups) {
+    const nativeGroupByThreadKey = new Map<string, number>();
+    let nativeGroupingUnavailable = false;
+    if (!shouldGroupInChrome) {
+      if (effectiveStrategy === 'plain_tabs') {
+        currentRun.chromeGroupsUnavailableReason =
+          'Restored as plain ungrouped tabs by your choice.';
+      }
+    } else if (isChromeExtensionContext()) {
       const hasPermission =
         chrome.permissions?.contains
           ? await chrome.permissions.contains({ permissions: ['tabGroups'] }).catch(() => true)
           : true;
 
       if (!hasPermission || !chrome.tabs.group) {
+        nativeGroupingUnavailable = true;
         currentRun.chromeGroupsUnavailableReason =
           'Native Chrome Tab Groups permission is unavailable. Tabs remain open and Context preserved your thread organization.';
       } else {
@@ -610,22 +641,113 @@ export async function executeJournaledRestore(
                 tabIds: tabIds as [number, ...number[]],
                 createProperties: { windowId: winId }
               });
-              const threadName =
+              nativeGroupByThreadKey.set(`${winId}:${threadKey}`, groupId);
+              const threadObj =
                 threadKey === '__general__'
-                  ? workspace.name
-                  : workspace.threads?.find((th) => th.id === threadKey)?.name ?? workspace.name;
+                  ? undefined
+                  : workspace.threads?.find((th) => th.id === threadKey);
+              const threadName = threadObj?.name ?? workspace.name;
+              const threadColor: ChromeTabGroupColor = threadObj?.color ?? 'green';
               await chrome.tabGroups?.update?.(groupId, {
                 title: threadName.slice(0, 40),
-                color: 'green'
+                color: threadColor
               }).catch(() => {});
+
+              for (const cTab of currentRun.createdTabIds) {
+                if (tabIds.includes(cTab.browserTabId)) {
+                  cTab.nativeGroupId = groupId;
+                }
+              }
             } catch {
+              nativeGroupingUnavailable = true;
               currentRun.chromeGroupsUnavailableReason =
                 'Some threads could not be grouped natively by Chrome, though all tabs opened safely.';
             }
           }
         }
       }
+    } else {
+      nativeGroupingUnavailable = true;
     }
+
+    // Post-restoration thread verification report (verifies Chrome group membership & Thread association)
+    const verificationByThread = new Map<string, RestoreThreadVerification>();
+    for (const tab of pinnedOrdered) {
+      const key = tab.threadId || '__general__';
+      const thObj =
+        key === '__general__'
+          ? undefined
+          : workspace.threads?.find((t) => t.id === key);
+      let entry = verificationByThread.get(key);
+      if (!entry) {
+        entry = {
+          threadId: key,
+          threadName: thObj?.name ?? workspace.name,
+          color: thObj?.color,
+          expectedCount: 0,
+          openedCount: 0,
+          groupedCount: 0,
+          pinnedCount: 0,
+          nativeGroupCreated: false,
+          status: shouldGroupInChrome ? 'verified' : 'plain_tabs'
+        };
+        verificationByThread.set(key, entry);
+      }
+      entry.expectedCount += 1;
+      const created = currentRun.createdTabIds.find((c) => c.savedTabId === tab.id);
+      if (created) {
+        entry.openedCount += 1;
+        if (tab.pinned) {
+          entry.pinnedCount += 1;
+        } else if (typeof created.nativeGroupId === 'number') {
+          let verifiedGrouped = true;
+          if (isChromeExtensionContext() && chrome.tabs?.get) {
+            const liveTabInfo = await chrome.tabs.get(created.browserTabId).catch(() => null);
+            if (liveTabInfo && typeof liveTabInfo.groupId === 'number' && liveTabInfo.groupId >= 0) {
+              verifiedGrouped = liveTabInfo.groupId === created.nativeGroupId;
+            }
+          }
+          if (verifiedGrouped) {
+            entry.groupedCount += 1;
+            entry.nativeGroupCreated = true;
+            entry.nativeGroupId = created.nativeGroupId;
+          }
+        }
+      }
+    }
+
+    currentRun.threadVerificationReport = [...verificationByThread.values()].map((entry) => {
+      if (!shouldGroupInChrome) {
+        return {
+          ...entry,
+          status: 'plain_tabs' as const,
+          note: `${entry.openedCount}/${entry.expectedCount} tab(s) opened as plain tabs.`
+        };
+      }
+      if (nativeGroupingUnavailable && entry.groupedCount === 0) {
+        return {
+          ...entry,
+          status: 'unavailable' as const,
+          note: 'Opened cleanly; native Chrome Tab Groups unavailable in this runtime.'
+        };
+      }
+      const groupableExpected = Math.max(0, entry.openedCount - entry.pinnedCount);
+      if (entry.openedCount === entry.expectedCount && entry.groupedCount >= groupableExpected) {
+        return {
+          ...entry,
+          status: 'verified' as const,
+          note:
+            entry.pinnedCount > 0
+              ? `Verified ${entry.groupedCount} grouped + ${entry.pinnedCount} pinned tab(s).`
+              : `Verified all ${entry.groupedCount} tab(s) inside native group.`
+        };
+      }
+      return {
+        ...entry,
+        status: 'partial' as const,
+        note: `Opened ${entry.openedCount}/${entry.expectedCount} (${entry.groupedCount} grouped).`
+      };
+    });
 
     currentRun.currentIndex = pinnedOrdered.length;
     currentRun.currentTabTitle = undefined;
@@ -872,13 +994,15 @@ export async function restoreWorkspace(
             tabIds: tabIds as [number, ...number[]],
             createProperties: { windowId: targetWindowId }
           });
-          const threadName =
+          const threadObj =
             threadKey === '__main__'
-              ? workspace.name
-              : workspace.threads?.find((th) => th.id === threadKey)?.name ?? workspace.name;
+              ? undefined
+              : workspace.threads?.find((th) => th.id === threadKey);
+          const threadName = threadObj?.name ?? workspace.name;
+          const threadColor: ChromeTabGroupColor = threadObj?.color ?? 'green';
           if (chrome.tabGroups?.update) {
             await chrome.tabGroups
-              .update(groupId, { title: threadName.slice(0, 40), color: 'green' })
+              .update(groupId, { title: threadName.slice(0, 40), color: threadColor })
               .catch(() => {});
           }
         } catch {
@@ -941,4 +1065,174 @@ function buildResult(
     targetWindowId,
     message: `Resumed ${openedCount} tab${openedCount === 1 ? '' : 's'}${skippedSuffix}. Other windows untouched.`
   };
+}
+
+export interface UndoParkResult {
+  ok: boolean;
+  alreadyUndone?: boolean;
+  reopenedCount: number;
+  skippedDuplicateCount: number;
+  replacementWindowUsed: boolean;
+  message: string;
+}
+
+/**
+ * Safely and idempotently reverses a Park operation:
+ * - Never closes existing duplicates
+ * - Reopens missing tabs in original window if still open, or creates a clean replacement window
+ * - Preserves relative tab order, pinned flags, and focuses originally active tab where available
+ */
+export async function undoParkOperation(parkOp: ParkOperation): Promise<UndoParkResult> {
+  if (parkOp.status === 'undone') {
+    return {
+      ok: true,
+      alreadyUndone: true,
+      reopenedCount: 0,
+      skippedDuplicateCount: 0,
+      replacementWindowUsed: false,
+      message: 'Park operation was already undone cleanly.'
+    };
+  }
+
+  if (activeUndoParks.has(parkOp.id)) {
+    return {
+      ok: false,
+      reopenedCount: 0,
+      skippedDuplicateCount: 0,
+      replacementWindowUsed: false,
+      message: 'Undo Park is already in progress.'
+    };
+  }
+
+  activeUndoParks.add(parkOp.id);
+  try {
+    const ordered = [...parkOp.tabs].sort((a, b) => a.position - b.position);
+    const validItems = ordered
+      .map((t) => ({ snap: t, check: validateSafeUrl(t.url) }))
+      .filter((x) => x.check.valid);
+
+    if (validItems.length === 0) {
+      return {
+        ok: false,
+        reopenedCount: 0,
+        skippedDuplicateCount: 0,
+        replacementWindowUsed: false,
+        message: 'No valid web URLs found in this Park record.'
+      };
+    }
+
+    if (!isChromeExtensionContext()) {
+      let opened = 0;
+      for (const item of validItems) {
+        const win = window.open(item.check.normalizedUrl, '_blank', 'noopener,noreferrer');
+        if (win) opened += 1;
+      }
+      return {
+        ok: opened > 0,
+        reopenedCount: opened,
+        skippedDuplicateCount: 0,
+        replacementWindowUsed: true,
+        message: `Reopened ${opened} parked tab(s) in preview.`
+      };
+    }
+
+    const openTabs = await chrome.tabs.query({}).catch(() => []);
+    const openUrlSet = new Set(
+      openTabs
+        .map((t) => t.url || t.pendingUrl)
+        .filter((u): u is string => Boolean(u))
+        .map(normalizeUrlForComparison)
+    );
+
+    const openWindows = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => []);
+    const liveWindowIds = new Set(
+      openWindows.map((w) => w.id).filter((id): id is number => typeof id === 'number')
+    );
+
+    const pendingItems = [];
+    let skippedDuplicateCount = 0;
+    for (const item of validItems) {
+      if (openUrlSet.has(normalizeUrlForComparison(item.check.normalizedUrl))) {
+        skippedDuplicateCount += 1;
+      } else {
+        pendingItems.push(item);
+      }
+    }
+
+    if (pendingItems.length === 0) {
+      return {
+        ok: true,
+        reopenedCount: 0,
+        skippedDuplicateCount,
+        replacementWindowUsed: false,
+        message: `All ${skippedDuplicateCount} parked tab(s) are already open; kept existing tabs untouched.`
+      };
+    }
+
+    // Group by originalWindowId (pinned tabs first per window to preserve Chrome order invariant)
+    const groupedByOrigWin = new Map<number, typeof pendingItems>();
+    for (const item of pendingItems) {
+      const list = groupedByOrigWin.get(item.snap.originalWindowId) ?? [];
+      list.push(item);
+      groupedByOrigWin.set(item.snap.originalWindowId, list);
+    }
+
+    let reopenedCount = 0;
+    let replacementWindowUsed = false;
+
+    for (const [origWinId, items] of groupedByOrigWin.entries()) {
+      const orderedWinItems = [
+        ...items.filter((x) => x.snap.pinned),
+        ...items.filter((x) => !x.snap.pinned)
+      ];
+
+      let targetWinId: number | undefined = liveWindowIds.has(origWinId) ? origWinId : undefined;
+      let startIdx = 0;
+
+      if (targetWinId === undefined) {
+        replacementWindowUsed = true;
+        const first = orderedWinItems[0];
+        const createdWin = await chrome.windows.create({
+          url: first.check.normalizedUrl,
+          focused: true
+        });
+        targetWinId = createdWin?.id;
+        const firstTabId = createdWin?.tabs?.[0]?.id;
+        if (first.snap.pinned && firstTabId !== undefined) {
+          await chrome.tabs.update(firstTabId, { pinned: true }).catch(() => {});
+        }
+        reopenedCount += 1;
+        startIdx = 1;
+      }
+
+      for (let i = startIdx; i < orderedWinItems.length; i++) {
+        const entry = orderedWinItems[i];
+        try {
+          await chrome.tabs.create({
+            windowId: targetWinId,
+            url: entry.check.normalizedUrl,
+            pinned: entry.snap.pinned,
+            active: entry.snap.active
+          });
+          reopenedCount += 1;
+        } catch {
+          // Continue opening remaining valid tabs cleanly
+        }
+      }
+    }
+
+    const parts = [`Reopened ${reopenedCount} parked tab${reopenedCount === 1 ? '' : 's'}`];
+    if (skippedDuplicateCount > 0) parts.push(`${skippedDuplicateCount} already open left untouched`);
+    if (replacementWindowUsed) parts.push('created replacement window where original window closed');
+
+    return {
+      ok: true,
+      reopenedCount,
+      skippedDuplicateCount,
+      replacementWindowUsed,
+      message: `${parts.join(' · ')}.`
+    };
+  } finally {
+    activeUndoParks.delete(parkOp.id);
+  }
 }

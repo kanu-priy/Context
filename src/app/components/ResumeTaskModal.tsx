@@ -19,15 +19,18 @@ import {
   X
 } from 'lucide-react';
 import {
+  AiReentryBrief,
   DuplicatePolicy,
   LiveTab,
   PreflightTabInspection,
+  RestoreGroupingStrategy,
   RestoreLayoutMode,
   RestorePreflightReport,
   RestoreRun,
   SavedTab
 } from '../types';
 import { useContextApp } from '../hooks/useContextApp';
+import { generateReentryBrief } from '../../ai/aiService';
 import { focusLiveChromeTab } from '../../browser/chromeClient';
 import { inspectRestorePreflight } from '../../workspace/restoreService';
 import { formatAbsoluteTime } from '../../utils/time';
@@ -55,6 +58,7 @@ const ResumeTaskModalInner: React.FC<{
   target: NonNullable<ReturnType<typeof useContextApp>['resumePreflightTarget']>;
 }> = ({ target: resumePreflightTarget }) => {
   const {
+    store,
     liveTabs,
     closeResumePreflight,
     runJournaledRestore,
@@ -83,19 +87,25 @@ const ResumeTaskModalInner: React.FC<{
     report: RestorePreflightReport;
   } | null>(null);
 
+  const [reentryBrief, setReentryBrief] = useState<AiReentryBrief | null>(null);
+  const [loadingBrief, setLoadingBrief] = useState(false);
+  const [briefDismissed, setBriefDismissed] = useState(false);
   const [selectedTabIds, setSelectedTabIds] = useState<Set<string>>(() => new Set());
   const [includedNewLiveUrls, setIncludedNewLiveUrls] = useState<Set<string>>(() => new Set());
   const [duplicatePolicy, setDuplicatePolicy] = useState<DuplicatePolicy>(
     () => resumePreflightTarget.existingInterruptedRun?.duplicatePolicy ?? 'separate_copies'
   );
   const [perTabDupOverride, setPerTabDupOverride] = useState<Record<string, 'open_copy' | 'skip'>>({});
-  const [layoutMode, setLayoutMode] = useState<RestoreLayoutMode>(
-    () => resumePreflightTarget.existingInterruptedRun?.layoutMode ?? 'single_new_window'
-  );
-  const [applyChromeGroups, setApplyChromeGroups] = useState(
-    () => resumePreflightTarget.existingInterruptedRun?.applyChromeTabGroups ?? true
-  );
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [groupingStrategy, setGroupingStrategy] = useState<RestoreGroupingStrategy>(() => {
+    const ir = resumePreflightTarget.existingInterruptedRun;
+    if (ir?.groupingStrategy) return ir.groupingStrategy;
+    if (ir?.layoutMode === 'original_windows') return 'original_windows';
+    if (ir && !ir.applyChromeTabGroups) return 'plain_tabs';
+    return 'preserve_grouping';
+  });
+  const layoutMode: RestoreLayoutMode =
+    groupingStrategy === 'original_windows' ? 'original_windows' : 'single_new_window';
+  const applyChromeGroups = groupingStrategy !== 'plain_tabs';
   const [showNewRelated, setShowNewRelated] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedThreads, setCollapsedThreads] = useState<Set<string>>(() => new Set());
@@ -135,6 +145,49 @@ const ResumeTaskModalInner: React.FC<{
       cancelled = true;
     };
   }, [liveTabs, resumePreflightTarget.initialThreadId, resumePreflightTarget.onlyRemaining, selectedCheckpointId, workspace]);
+
+  // Generate compact evidence-backed Re-entry Brief without mutating user-written notes
+  useEffect(() => {
+    let cancelled = false;
+    void generateReentryBrief({
+      workspace,
+      liveTabs,
+      activityEvents: store.activityEvents,
+      aiSettings: store.settings.aiSettings,
+      excludedDomains: store.settings.excludedDomains,
+      excludedTabUrls: store.groupCorrections.excludedTabUrls
+    }).then((brief) => {
+      if (!cancelled) setReentryBrief(brief);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    liveTabs,
+    store.activityEvents,
+    store.groupCorrections.excludedTabUrls,
+    store.settings.aiSettings,
+    store.settings.excludedDomains,
+    workspace
+  ]);
+
+  const handleRegenerateBrief = async () => {
+    setLoadingBrief(true);
+    try {
+      const brief = await generateReentryBrief({
+        workspace,
+        liveTabs,
+        activityEvents: store.activityEvents,
+        aiSettings: store.settings.aiSettings,
+        excludedDomains: store.settings.excludedDomains,
+        excludedTabUrls: store.groupCorrections.excludedTabUrls,
+        forceRefresh: true
+      });
+      setReentryBrief(brief);
+    } finally {
+      setLoadingBrief(false);
+    }
+  };
 
   // Escape closes unstarted preflight safely, never silently cancels an active restoration!
   useEffect(() => {
@@ -263,6 +316,7 @@ const ResumeTaskModalInner: React.FC<{
       perTabDuplicateOverride: perTabDupOverride,
       layoutMode,
       applyChromeTabGroups: applyChromeGroups,
+      groupingStrategy,
       existingInterruptedRun: resumePreflightTarget.existingInterruptedRun
     });
     setCompletedRun(resultRun);
@@ -360,21 +414,96 @@ const ResumeTaskModalInner: React.FC<{
               </div>
 
               <div className="modal-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* Resumption Context Strip */}
-                {(workspace.contextNote || workspace.nextStep) && (
-                  <div className="surface-card" style={{ padding: 12, background: 'var(--bg-warm)' }}>
-                    {workspace.contextNote && (
-                      <div style={{ fontSize: 12.5, marginBottom: workspace.nextStep ? 4 : 0 }}>
-                        <strong>Where I left off:</strong> {workspace.contextNote}
+                {/* Compact Evidence-Backed Re-Entry Brief */}
+                {!briefDismissed && reentryBrief && (
+                  <section className="reentry-card" aria-label="Re-entry Brief">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700 }}>
+                        <Sparkles size={13} color="var(--accent)" />
+                        <span>Re-entry Brief</span>
+                        <span className="evidence-badge verified">
+                          {reentryBrief.isFallback ? 'Verified Local Summary' : `AI: ${reentryBrief.providerUsed}`}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          disabled={loadingBrief}
+                          onClick={() => void handleRegenerateBrief()}
+                        >
+                          <RotateCcw size={11} />
+                          {loadingBrief ? 'Refreshing...' : 'Regenerate'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => setBriefDismissed(true)}
+                          aria-label="Hide Re-entry Brief"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="reentry-grid" style={{ fontSize: 12 }}>
+                      <div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>Where you stopped</div>
+                        <div>{reentryBrief.whereYouStopped}</div>
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, color: 'var(--accent)', marginBottom: 2 }}>Suggested next action</div>
+                        <div>{reentryBrief.suggestedNextAction}</div>
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>What changed</div>
+                        <ul style={{ margin: 0, paddingLeft: 16 }}>
+                          {reentryBrief.whatChanged.map((c, idx) => (
+                            <li key={idx}>{c}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>Still pending</div>
+                        <ul style={{ margin: 0, paddingLeft: 16 }}>
+                          {reentryBrief.whatsStillPending.map((p, idx) => (
+                            <li key={idx}>{p}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {reentryBrief.evidence.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 11 }}>
+                        {reentryBrief.evidence.slice(0, 5).map((ev) => (
+                          <span
+                            key={ev.id}
+                            className={`evidence-badge ${ev.reliability === 'inferred' ? 'inferred' : 'verified'}`}
+                            title={ev.detail}
+                          >
+                            {ev.reliability === 'inferred' ? 'Inferred' : 'Verified'}: {ev.label}
+                          </span>
+                        ))}
                       </div>
                     )}
-                    {workspace.nextStep && (
-                      <div style={{ fontSize: 12.5, color: 'var(--accent)' }}>
-                        <strong>Next step:</strong> {workspace.nextStep}
-                      </div>
-                    )}
-                  </div>
+                  </section>
                 )}
+
+                {/* Grouping & Window Restoration Strategy (3 explicit choices) */}
+                <div className="surface-card" style={{ padding: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Group &amp; Window Restoration:</span>
+                  <select
+                    className="select"
+                    style={{ fontSize: 12, padding: '5px 10px' }}
+                    value={groupingStrategy}
+                    onChange={(e) => setGroupingStrategy(e.target.value as RestoreGroupingStrategy)}
+                    aria-label="Restoration grouping strategy"
+                  >
+                    <option value="preserve_grouping">Preserve saved grouping (Chrome Tab Groups · Default)</option>
+                    <option value="plain_tabs">Restore as plain ungrouped tabs</option>
+                    <option value="original_windows">Recreate original window arrangement</option>
+                  </select>
+                </div>
 
                 {/* Interrupted Run Notice */}
                 {resumePreflightTarget.existingInterruptedRun && (
@@ -736,40 +865,9 @@ const ResumeTaskModalInner: React.FC<{
                   </div>
                 )}
 
-                {/* Expandable Advanced Configuration */}
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => setAdvancedOpen((v) => !v)}
-                  >
-                    {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    Advanced layout &amp; Chrome group options
-                  </button>
-                  {advancedOpen && (
-                    <div className="surface-card" style={{ marginTop: 6, padding: 10, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                        <span>Restore layout:</span>
-                        <select
-                          className="select"
-                          style={{ fontSize: 12, padding: '4px 8px' }}
-                          value={layoutMode}
-                          onChange={(e) => setLayoutMode(e.target.value as RestoreLayoutMode)}
-                        >
-                          <option value="single_new_window">One new task window (Recommended)</option>
-                          <option value="original_windows">Recreate original window arrangement</option>
-                        </select>
-                      </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={applyChromeGroups}
-                          onChange={(e) => setApplyChromeGroups(e.target.checked)}
-                        />
-                        <span>Rebuild saved threads as Chrome native Tab Groups (when permitted)</span>
-                      </label>
-                    </div>
-                  )}
+                {/* Summary Status Banner */}
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Strategy: <strong>{groupingStrategy === 'preserve_grouping' ? 'New window + Native Tab Groups' : groupingStrategy === 'plain_tabs' ? 'New window + Plain tabs' : 'Recreate original windows'}</strong>
                 </div>
               </div>
 
@@ -944,6 +1042,40 @@ const ResumeTaskModalInner: React.FC<{
                       )}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {completedRun.threadVerificationReport && completedRun.threadVerificationReport.length > 0 && (
+                <div className="surface-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ fontSize: 12.5 }}>Thread &amp; Tab Group Verification Report</strong>
+                  <div className="verification-list">
+                    {completedRun.threadVerificationReport.map((tr) => (
+                      <div key={tr.threadId} className="verification-row">
+                        <div style={{ minWidth: 0 }}>
+                          <strong>{tr.threadName}</strong>
+                          {tr.color && (
+                            <span className="badge" style={{ marginLeft: 6, fontSize: 10.5 }}>
+                              {tr.color}
+                            </span>
+                          )}
+                          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                            {tr.note}
+                          </div>
+                        </div>
+                        <span
+                          className={`pill-status ${tr.status === 'verified' ? 'status-active' : tr.status === 'partial' ? 'status-paused' : ''}`}
+                        >
+                          {tr.status === 'verified'
+                            ? 'Group verified'
+                            : tr.status === 'plain_tabs'
+                              ? 'Plain tabs'
+                              : tr.status === 'unavailable'
+                                ? 'Metadata preserved'
+                                : 'Partial'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

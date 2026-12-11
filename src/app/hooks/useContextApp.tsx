@@ -11,9 +11,11 @@ import {
   AutoGroup,
   BrowserRuntimeMode,
   ContextStore,
+  GroupCorrections,
   GroupingResult,
   LiveTab,
   NavSection,
+  ParkOperation,
   ResolvedThemeMode,
   RestoreResult,
   RestoreRun,
@@ -27,6 +29,7 @@ import {
 import {
   applyGroupToChromeTabs,
   checkIncognitoAccess,
+  closeSpecificLiveTabs,
   getRuntimeMode,
   openSidePanelForActiveWindow,
   PermissionDeniedError,
@@ -45,9 +48,12 @@ import {
 } from '../../storage/storageService';
 import { createEmptyStore, parseImportPayload } from '../../storage/schema';
 import {
+  applyDismissGroupSignature,
+  applyExcludeTabUrl,
   applyGroupRename,
   applyMergeGroups,
   applyReassignTab,
+  applyRestoreExcludedTabUrl,
   applySplitGroupToUnsorted,
   applyToggleGroupLock,
   classifyLiveTabs,
@@ -67,10 +73,12 @@ import {
   deleteWorkspaceFromStore,
   dismissRestoreRunInStore,
   markActiveRunsInterruptedInStore,
+  markParkOperationUndoneInStore,
   markWorkspaceOpenedInStore,
   moveTabBetweenThreadsInStore,
   promoteThreadToWorkspaceInStore,
   purgeRecoveryRecordInStore,
+  recordParkOperationInStore,
   recordPreRestoreSafetyInStore,
   recordRestoreOperationInStore,
   removeTabFromWorkspaceInStore,
@@ -82,14 +90,18 @@ import {
   updateWorkspaceInStore,
   upsertRestoreRunInStore
 } from '../../workspace/workspaceService';
+import { computeWorkspaceDrift } from '../../workspace/driftDetector';
 import {
   executeJournaledRestore,
   JournaledRestoreInput,
   requestStopRestoreRun,
   restoreSingleTab,
-  restoreWorkspace
+  restoreWorkspace,
+  undoParkOperation,
+  UndoParkResult
 } from '../../workspace/restoreService';
 import { createId } from '../../utils/id';
+import { normalizeUrlForComparison } from '../../utils/url';
 
 export function resolveThemeMode(mode: ThemeMode): ResolvedThemeMode {
   if (mode === 'dark') return 'dark';
@@ -130,6 +142,8 @@ interface ContextAppValue {
   restoringWorkspaceId: string | null;
   activeRestoreRun: RestoreRun | null;
   resumePreflightTarget: ResumePreflightTarget | null;
+  recentParkBanner: ParkOperation | null;
+  canUndoCorrection: boolean;
   toastMessage: string | null;
   storageBytes: number | null;
   commandPaletteOpen: boolean;
@@ -147,6 +161,7 @@ interface ContextAppValue {
   runJournaledRestore: (input: JournaledRestoreInput) => Promise<RestoreRun>;
   stopActiveRestoreRun: (runId: string) => void;
   dismissRestoreRun: (runId: string) => Promise<void>;
+  dismissParkBanner: () => void;
   setActiveNav: (nav: NavSection) => void;
   setActiveWorkspaceId: (id: string | null) => void;
   setActiveWorkspaceDetailTab: (tab: WorkspaceDetailTab) => void;
@@ -156,6 +171,10 @@ interface ContextAppValue {
   selectTabsByKeys: (keys: string[]) => void;
   clearTabSelection: () => void;
   dismissSuggestion: (id: string) => void;
+  dismissAutoGroup: (group: AutoGroup) => Promise<void>;
+  excludeTab: (tab: LiveTab) => Promise<void>;
+  unexcludeTabUrl: (url: string) => Promise<void>;
+  undoLastCorrection: () => Promise<void>;
   renameAutoGroup: (group: AutoGroup, newName: string) => Promise<void>;
   toggleLockAutoGroup: (group: AutoGroup) => Promise<void>;
   reassignTabToGroup: (tab: LiveTab, targetGroupName: string) => Promise<void>;
@@ -166,6 +185,16 @@ interface ContextAppValue {
   unexcludeDomain: (domain: string) => Promise<void>;
   createWorkspace: (input: CreateWorkspaceInput) => Promise<Workspace | null>;
   createThreadedWorkspace: (input: CreateThreadedWorkspaceInput) => Promise<Workspace | null>;
+  parkWorkspace: (input: {
+    name: string;
+    contextNote: string;
+    nextStep: string;
+    tabs: LiveTab[];
+    groupsToSave?: AutoGroup[];
+    existingWorkspaceId?: string;
+  }) => Promise<{ workspace: Workspace; parkOperation: ParkOperation } | null>;
+  undoPark: (parkId: string) => Promise<UndoParkResult>;
+  foldDriftedTabs: (workspaceId: string) => Promise<number>;
   updateWorkspace: (id: string, patch: UpdateWorkspaceDetailsInput) => Promise<boolean>;
   addTabsToWorkspace: (workspaceId: string, tabs: LiveTab[], targetThreadId?: string) => Promise<boolean>;
   removeTabFromWorkspace: (workspaceId: string, tabId: string) => Promise<boolean>;
@@ -219,6 +248,8 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [restoringWorkspaceId, setRestoringWorkspaceId] = useState<string | null>(null);
   const [activeRestoreRun, setActiveRestoreRun] = useState<RestoreRun | null>(null);
   const [resumePreflightTarget, setResumePreflightTarget] = useState<ResumePreflightTarget | null>(null);
+  const [recentParkBanner, setRecentParkBanner] = useState<ParkOperation | null>(null);
+  const [correctionUndoStack, setCorrectionUndoStack] = useState<GroupCorrections[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [storageBytes, setStorageBytes] = useState<number | null>(null);
 
@@ -391,7 +422,8 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     document.documentElement.setAttribute('data-palette', store.settings.themePalette);
     document.documentElement.setAttribute('data-theme', resolvedTheme);
-  }, [resolvedTheme, store.settings.themePalette]);
+    document.documentElement.setAttribute('data-density', store.settings.uiDensity ?? 'comfortable');
+  }, [resolvedTheme, store.settings.themePalette, store.settings.uiDensity]);
 
   // Global Cmd/Ctrl+K shortcut listener for Command Palette
   useEffect(() => {
@@ -562,6 +594,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const renameAutoGroup = useCallback(
     async (group: AutoGroup, newName: string) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
       const nextCorrections = applyGroupRename(store.groupCorrections, group, newName);
       const nextStore = appendActivityEvent(
         { ...store, groupCorrections: nextCorrections },
@@ -575,6 +608,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const toggleLockAutoGroup = useCallback(
     async (group: AutoGroup) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
       const nextCorrections = applyToggleGroupLock(store.groupCorrections, group);
       await persistStore({ ...store, groupCorrections: nextCorrections });
       showToast(group.locked ? `Unlocked "${group.name}"` : `Locked "${group.name}"`);
@@ -584,6 +618,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const reassignTabToGroup = useCallback(
     async (tab: LiveTab, targetGroupName: string) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
       const nextCorrections = applyReassignTab(store.groupCorrections, tab, targetGroupName);
       await persistStore({ ...store, groupCorrections: nextCorrections });
       showToast(
@@ -597,6 +632,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const mergeAutoGroups = useCallback(
     async (source: AutoGroup, target: AutoGroup) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
       const nextCorrections = applyMergeGroups(store.groupCorrections, source, target);
       await persistStore({ ...store, groupCorrections: nextCorrections });
       showToast(`Merged "${source.name}" into "${target.name}"`);
@@ -606,12 +642,50 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const splitAutoGroup = useCallback(
     async (group: AutoGroup) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
       const nextCorrections = applySplitGroupToUnsorted(store.groupCorrections, group);
       await persistStore({ ...store, groupCorrections: nextCorrections });
       showToast(`Split "${group.name}" to Unsorted`);
     },
     [persistStore, showToast, store]
   );
+
+  const dismissAutoGroup = useCallback(
+    async (group: AutoGroup) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
+      const nextCorrections = applyDismissGroupSignature(store.groupCorrections, group.signature);
+      await persistStore({ ...store, groupCorrections: nextCorrections });
+      showToast(`Dismissed "${group.name}" suggestion to Unsorted`);
+    },
+    [persistStore, showToast, store]
+  );
+
+  const excludeTab = useCallback(
+    async (tab: LiveTab) => {
+      setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
+      const nextCorrections = applyExcludeTabUrl(store.groupCorrections, tab.url);
+      await persistStore({ ...store, groupCorrections: nextCorrections });
+      showToast(`Excluded "${tab.title}" from automatic grouping`);
+    },
+    [persistStore, showToast, store]
+  );
+
+  const unexcludeTabUrl = useCallback(
+    async (url: string) => {
+      const nextCorrections = applyRestoreExcludedTabUrl(store.groupCorrections, url);
+      await persistStore({ ...store, groupCorrections: nextCorrections });
+      showToast('Restored tab to Live Desk grouping');
+    },
+    [persistStore, showToast, store]
+  );
+
+  const undoLastCorrection = useCallback(async () => {
+    const previous = correctionUndoStack[0];
+    if (!previous) return;
+    setCorrectionUndoStack((prev) => prev.slice(1));
+    await persistStore({ ...store, groupCorrections: previous });
+    showToast('Undid last group correction');
+  }, [correctionUndoStack, persistStore, showToast, store]);
 
   const applyGroupToChrome = useCallback(
     async (group: AutoGroup) => {
@@ -687,6 +761,136 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return record;
     },
     [persistStore, showToast, store]
+  );
+
+  const parkWorkspace = useCallback(
+    async (input: {
+      name: string;
+      contextNote: string;
+      nextStep: string;
+      tabs: LiveTab[];
+      groupsToSave?: AutoGroup[];
+      existingWorkspaceId?: string;
+    }): Promise<{ workspace: Workspace; parkOperation: ParkOperation } | null> => {
+      const tabsToPark =
+        input.groupsToSave && input.groupsToSave.length > 0
+          ? input.groupsToSave.flatMap((g) => g.tabs)
+          : input.tabs;
+      if (tabsToPark.length === 0) return null;
+
+      // 1. Commit workspace + initial checkpoint first cleanly (never close before commit succeeds!)
+      let workingStore = store;
+      let targetWs: Workspace | undefined;
+      if (input.existingWorkspaceId) {
+        workingStore = addTabsToWorkspaceInStore(workingStore, input.existingWorkspaceId, tabsToPark);
+        targetWs = workingStore.workspaces.find((w) => w.id === input.existingWorkspaceId);
+      } else if (input.groupsToSave && input.groupsToSave.length > 0) {
+        targetWs = createThreadedWorkspaceRecord({
+          name: input.name,
+          contextNote: input.contextNote,
+          nextStep: input.nextStep,
+          groups: input.groupsToSave
+        });
+        workingStore = addWorkspaceToStore(workingStore, targetWs);
+      } else {
+        targetWs = createWorkspaceRecord({
+          name: input.name,
+          contextNote: input.contextNote,
+          nextStep: input.nextStep,
+          tabs: tabsToPark
+        });
+        workingStore = addWorkspaceToStore(workingStore, targetWs);
+      }
+
+      if (!targetWs) return null;
+
+      const threadIdByUrl: Record<string, string> = {};
+      for (const st of targetWs.tabs) {
+        if (st.threadId) {
+          threadIdByUrl[normalizeUrlForComparison(st.url)] = st.threadId;
+        }
+      }
+
+      // 2. Persist durable Park operation + recovery snapshot BEFORE closing tabs
+      const { store: withParkJournal, parkOperation } = recordParkOperationInStore(workingStore, {
+        workspaceId: targetWs.id,
+        workspaceName: targetWs.name,
+        checkpointId: targetWs.checkpoints?.[0]?.id,
+        tabs: tabsToPark,
+        closedTabCount: tabsToPark.filter((t) => !t.isRestricted && !t.isInternal).length,
+        threadIdByUrl
+      });
+
+      const saved = await persistStore(withParkJournal);
+      if (!saved) {
+        // Storage write failed: abort closing any tabs!
+        return null;
+      }
+
+      // 3. Only close specifically saved tabs now that save + park journal are committed
+      await closeSpecificLiveTabs(tabsToPark);
+      setSelectedTabKeys(new Set());
+      setRecentParkBanner(parkOperation);
+      await refreshLiveTabs();
+      showToast(`Parked "${targetWs.name}" safely. Use Undo Park anytime to reopen.`);
+      return { workspace: targetWs, parkOperation };
+    },
+    [persistStore, refreshLiveTabs, showToast, store]
+  );
+
+  const undoPark = useCallback(
+    async (parkId: string): Promise<UndoParkResult> => {
+      const targetOp = (store.parkOperations ?? []).find((p) => p.id === parkId);
+      if (!targetOp) {
+        return {
+          ok: false,
+          reopenedCount: 0,
+          skippedDuplicateCount: 0,
+          replacementWindowUsed: false,
+          message: 'Park record not found.'
+        };
+      }
+
+      const res = await undoParkOperation(targetOp);
+      if (res.ok && !res.alreadyUndone) {
+        const nextStore = markParkOperationUndoneInStore(store, parkId, res.message);
+        await persistStore(nextStore);
+        setRecentParkBanner(null);
+        await refreshLiveTabs();
+      } else if (res.alreadyUndone) {
+        setRecentParkBanner(null);
+      }
+      showToast(res.message);
+      return res;
+    },
+    [persistStore, refreshLiveTabs, showToast, store]
+  );
+
+  const dismissParkBanner = useCallback(() => {
+    setRecentParkBanner(null);
+  }, []);
+
+  const foldDriftedTabs = useCallback(
+    async (workspaceId: string): Promise<number> => {
+      const ws = store.workspaces.find((w) => w.id === workspaceId);
+      if (!ws) return 0;
+      const drift = computeWorkspaceDrift(ws, liveTabs);
+      if (drift.newRelatedTabs.length === 0) {
+        showToast('No new drifted tabs found to fold.');
+        return 0;
+      }
+      let nextStore = addTabsToWorkspaceInStore(store, workspaceId, drift.newRelatedTabs);
+      nextStore = appendActivityEvent(nextStore, {
+        eventType: 'drift_folded',
+        entityId: workspaceId,
+        summary: `Folded ${drift.newRelatedTabs.length} drifted live tab(s) into "${ws.name}"`
+      });
+      const saved = await persistStore(nextStore);
+      if (!saved) return 0;
+      showToast(`Folded ${drift.newRelatedTabs.length} drifted tab(s) into "${ws.name}"`);
+      return drift.newRelatedTabs.length;
+    },
+    [liveTabs, persistStore, showToast, store]
   );
 
   const updateWorkspace = useCallback(
@@ -1116,8 +1320,14 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   );
 
   const exportData = useCallback(() => {
-    return exportStoreToJson(store);
-  }, [store]);
+    const now = Date.now();
+    const updatedStore: ContextStore = {
+      ...store,
+      lastPortableExportAt: now
+    };
+    void persistStore(updatedStore);
+    return exportStoreToJson(updatedStore);
+  }, [persistStore, store]);
 
   const importData = useCallback(
     async (jsonText: string, mode: 'merge' | 'replace') => {
@@ -1209,6 +1419,8 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     restoringWorkspaceId,
     activeRestoreRun,
     resumePreflightTarget,
+    recentParkBanner,
+    canUndoCorrection: correctionUndoStack.length > 0,
     toastMessage,
     storageBytes,
     commandPaletteOpen,
@@ -1218,6 +1430,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     runJournaledRestore,
     stopActiveRestoreRun,
     dismissRestoreRun,
+    dismissParkBanner,
     setActiveNav,
     setActiveWorkspaceId,
     setActiveWorkspaceDetailTab,
@@ -1227,6 +1440,10 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     selectTabsByKeys,
     clearTabSelection,
     dismissSuggestion,
+    dismissAutoGroup,
+    excludeTab,
+    unexcludeTabUrl,
+    undoLastCorrection,
     renameAutoGroup,
     toggleLockAutoGroup,
     reassignTabToGroup,
@@ -1237,6 +1454,9 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     unexcludeDomain,
     createWorkspace,
     createThreadedWorkspace,
+    parkWorkspace,
+    undoPark,
+    foldDriftedTabs,
     updateWorkspace,
     addTabsToWorkspace,
     removeTabFromWorkspace,

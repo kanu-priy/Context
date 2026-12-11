@@ -277,11 +277,33 @@ function computeSignature(tabs: LiveTab[], topTokens: string[]): string {
 export function classifyLiveTabs(
   allTabs: LiveTab[],
   existingWorkspaces: Workspace[] = [],
-  corrections: GroupCorrections = { tabAssignments: {}, renamedSignatures: {}, lockedGroups: [] }
+  corrections: GroupCorrections = {
+    tabAssignments: {},
+    renamedSignatures: {},
+    lockedGroups: [],
+    excludedTabUrls: [],
+    dismissedSignatures: []
+  }
 ): GroupingResult {
+  const excludedUrlSet = new Set(
+    (corrections.excludedTabUrls ?? []).map(normalizeUrlForComparison)
+  );
+  const dismissedSigSet = new Set(corrections.dismissedSignatures ?? []);
+
   const restrictedTabs = allTabs.filter((t) => t.isRestricted || t.isInternal);
-  const excludedTabs = allTabs.filter((t) => !t.isRestricted && !t.isInternal && t.isExcluded);
-  const activeTabs = allTabs.filter((t) => !t.isRestricted && !t.isInternal && !t.isExcluded);
+  const excludedTabs = allTabs.filter(
+    (t) =>
+      !t.isRestricted &&
+      !t.isInternal &&
+      (t.isExcluded || excludedUrlSet.has(normalizeUrlForComparison(t.url)))
+  );
+  const activeTabs = allTabs.filter(
+    (t) =>
+      !t.isRestricted &&
+      !t.isInternal &&
+      !t.isExcluded &&
+      !excludedUrlSet.has(normalizeUrlForComparison(t.url))
+  );
 
   try {
     const groups: AutoGroup[] = [];
@@ -605,6 +627,11 @@ export function classifyLiveTabs(
 
       const signature = computeSignature(expandedTabs, topTokens);
       const renamedTitle = corrections.renamedSignatures[signature];
+      if (dismissedSigSet.has(signature) && !renamedTitle) {
+        unsortedAuto.push(...expandedTabs);
+        continue;
+      }
+
       const name =
         renamedTitle || buildSuggestedName(expandedTabs, topTokens, topWorkflow, existingWorkspaces);
 
@@ -810,5 +837,47 @@ export function applySplitGroupToUnsorted(
     ...corrections,
     tabAssignments: nextAssignments,
     lockedGroups: corrections.lockedGroups.filter((lg) => lg.id !== group.id)
+  };
+}
+
+export function applyExcludeTabUrl(
+  corrections: GroupCorrections,
+  url: string
+): GroupCorrections {
+  const norm = normalizeUrlForComparison(url);
+  return {
+    ...corrections,
+    excludedTabUrls: Array.from(new Set([...(corrections.excludedTabUrls ?? []), norm]))
+  };
+}
+
+export function applyRestoreExcludedTabUrl(
+  corrections: GroupCorrections,
+  url: string
+): GroupCorrections {
+  const norm = normalizeUrlForComparison(url);
+  return {
+    ...corrections,
+    excludedTabUrls: (corrections.excludedTabUrls ?? []).filter((u) => u !== norm)
+  };
+}
+
+export function applyDismissGroupSignature(
+  corrections: GroupCorrections,
+  signature: string
+): GroupCorrections {
+  return {
+    ...corrections,
+    dismissedSignatures: Array.from(new Set([...(corrections.dismissedSignatures ?? []), signature]))
+  };
+}
+
+export function applyRestoreDismissedSignature(
+  corrections: GroupCorrections,
+  signature: string
+): GroupCorrections {
+  return {
+    ...corrections,
+    dismissedSignatures: (corrections.dismissedSignatures ?? []).filter((s) => s !== signature)
   };
 }

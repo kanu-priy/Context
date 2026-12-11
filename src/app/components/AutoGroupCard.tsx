@@ -4,7 +4,9 @@ import {
   ArrowRight,
   Check,
   Chrome,
+  EyeOff,
   FolderPlus,
+  Info,
   Lock,
   Merge,
   Pencil,
@@ -20,14 +22,18 @@ interface AutoGroupCardProps {
   group: AutoGroup;
   otherGroups: AutoGroup[];
   selectedTabKeys: Set<string>;
+  isInspected?: boolean;
+  onInspect?: (group: AutoGroup) => void;
   onToggleSelectTab: (key: string) => void;
   onSelectGroupTabs: (group: AutoGroup) => void;
   onSaveGroup: (group: AutoGroup) => void;
   onRenameGroup: (group: AutoGroup, newName: string) => Promise<void>;
   onToggleLock: (group: AutoGroup) => Promise<void>;
   onSplitGroup: (group: AutoGroup) => Promise<void>;
+  onDismissGroup?: (group: AutoGroup) => Promise<void>;
   onMergeInto: (source: AutoGroup, target: AutoGroup) => Promise<void>;
   onReassignTab: (tab: LiveTab, targetGroupName: string) => Promise<void>;
+  onExcludeTab?: (tab: LiveTab) => Promise<void>;
   onExcludeDomain: (domain: string) => Promise<void>;
   onApplyToChrome: (group: AutoGroup) => Promise<void>;
 }
@@ -36,14 +42,18 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
   group,
   otherGroups,
   selectedTabKeys,
+  isInspected = false,
+  onInspect,
   onToggleSelectTab,
   onSelectGroupTabs,
   onSaveGroup,
   onRenameGroup,
   onToggleLock,
   onSplitGroup,
+  onDismissGroup,
   onMergeInto,
   onReassignTab,
+  onExcludeTab,
   onExcludeDomain,
   onApplyToChrome
 }) => {
@@ -63,7 +73,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-      className={`auto-group-card ${group.locked ? 'is-locked' : ''}`}
+      className={`auto-group-card ${group.locked ? 'is-locked' : ''} ${isInspected ? 'inspected' : ''}`}
       aria-label={`Group: ${group.name}`}
     >
       <div className="auto-group-header">
@@ -131,31 +141,54 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
           </div>
 
           <div className="auto-group-actions">
+          {onInspect && (
+            <button
+              type="button"
+              className={`btn btn-xs ${isInspected ? 'btn-primary' : ''}`}
+              onClick={() => onInspect(group)}
+              title="Inspect why these tabs belong together"
+            >
+              <Info size={12} />
+              Inspect
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-xs"
             onClick={() => void onToggleLock(group)}
             title={group.locked ? 'Unlock group' : 'Lock group so automatic updates never rearrange it'}
           >
-            {group.locked ? <Unlock size={13} /> : <Lock size={13} />}
+            {group.locked ? <Unlock size={12} /> : <Lock size={12} />}
             {group.locked ? 'Unlock' : 'Lock'}
           </button>
 
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-xs"
             onClick={() => void onSplitGroup(group)}
             title="Move tabs back to Unsorted"
           >
-            <Scissors size={13} />
+            <Scissors size={12} />
             Split
           </button>
+
+          {onDismissGroup && !group.locked && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={() => void onDismissGroup(group)}
+              title="Dismiss this suggestion to Unsorted"
+            >
+              <EyeOff size={12} />
+              Dismiss
+            </button>
+          )}
 
           {otherGroups.length > 0 && (
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <select
                 className="select"
-                style={{ padding: '5px 22px 5px 10px', fontSize: 12 }}
+                style={{ padding: '4px 20px 4px 8px', fontSize: 11.5 }}
                 value={mergeTargetId}
                 aria-label={`Merge ${group.name} into another group`}
                 onChange={(e) => {
@@ -176,17 +209,17 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
 
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-xs"
             onClick={() => void onApplyToChrome(group)}
             title="Explicitly create a native Chrome Tab Group for these tabs"
           >
-            <Chrome size={13} />
+            <Chrome size={12} />
             Group in Chrome
           </button>
 
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-xs"
             onClick={() => onSelectGroupTabs(group)}
           >
             Select
@@ -194,26 +227,30 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
 
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-primary btn-xs"
             onClick={() => onSaveGroup(group)}
           >
-            <FolderPlus size={13} />
+            <FolderPlus size={12} />
             Save group
-            <ArrowRight size={12} className="btn-arrow" />
+            <ArrowRight size={11} className="btn-arrow" />
           </button>
         </div>
         </div>
 
-        <p className="suggestion-reason">{group.reason}</p>
+        {!isInspected && (
+          <>
+            <p className="suggestion-reason">{group.reason}</p>
 
-        {group.signals.length > 0 && (
-          <div className="suggestion-signals" style={{ marginTop: 0 }}>
-            {group.signals.map((sig) => (
-              <span key={sig} className="signal-tag">
-                {sig}
-              </span>
-            ))}
-          </div>
+            {group.signals.length > 0 && (
+              <div className="suggestion-signals" style={{ marginTop: 0 }}>
+                {group.signals.map((sig) => (
+                  <span key={sig} className="signal-tag">
+                    {sig}
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -251,6 +288,8 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                       if (!val) return;
                       if (val === '__EXCLUDE_DOMAIN__') {
                         void onExcludeDomain(tab.domain);
+                      } else if (val === '__EXCLUDE_TAB__') {
+                        if (onExcludeTab) void onExcludeTab(tab);
                       } else {
                         void onReassignTab(tab, val);
                       }
@@ -263,6 +302,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                         Move to {og.name}
                       </option>
                     ))}
+                    {onExcludeTab && <option value="__EXCLUDE_TAB__">Exclude this tab</option>}
                     <option value="__EXCLUDE_DOMAIN__">Exclude {tab.domain}</option>
                   </select>
                 </div>

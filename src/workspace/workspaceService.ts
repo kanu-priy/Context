@@ -1,8 +1,11 @@
 import {
   ActivityEvent,
   AutoGroup,
+  ChromeTabGroupColor,
   ContextStore,
   LiveTab,
+  ParkedTabSnapshot,
+  ParkOperation,
   RecoveryRecord,
   RestoreOperation,
   RestoreRun,
@@ -13,7 +16,8 @@ import {
   WorkspaceThread
 } from '../app/types';
 import { createId } from '../utils/id';
-import { normalizeUrlForComparison, validateSafeUrl } from '../utils/url';
+import { extractDomain, normalizeUrlForComparison, validateSafeUrl } from '../utils/url';
+import { extractDevEntityKeys } from './driftDetector';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -22,7 +26,10 @@ export interface CreateWorkspaceInput {
   description?: string;
   contextNote: string;
   nextStep: string;
-  tabs: Array<Pick<LiveTab, 'title' | 'url' | 'faviconUrl' | 'pinned'>>;
+  tabs: Array<
+    Pick<LiveTab, 'title' | 'url' | 'faviconUrl' | 'pinned'> &
+      Partial<Pick<LiveTab, 'windowIndex' | 'nativeGroupColor'>>
+  >;
 }
 
 export interface CreateThreadedWorkspaceInput {
@@ -112,6 +119,20 @@ export function recordRestoreOperationInStore(
   );
 }
 
+const DEFAULT_THREAD_COLOR_CYCLE: ChromeTabGroupColor[] = [
+  'green',
+  'blue',
+  'cyan',
+  'yellow',
+  'purple',
+  'orange',
+  'pink',
+  'red',
+  'grey'
+];
+
+const VALID_CHROME_COLORS = new Set<string>(DEFAULT_THREAD_COLOR_CYCLE);
+
 export function createWorkspaceRecord(input: CreateWorkspaceInput, now = Date.now()): Workspace {
   const cleanName = input.name.trim();
   if (!cleanName) {
@@ -129,7 +150,10 @@ export function createWorkspaceRecord(input: CreateWorkspaceInput, now = Date.no
       title: tab.title.trim() || tab.url.trim(),
       faviconUrl: tab.faviconUrl,
       position: index,
-      pinned: Boolean(tab.pinned)
+      pinned: Boolean(tab.pinned),
+      ...(typeof tab.windowIndex === 'number' && tab.windowIndex >= 1
+        ? { windowGroupIndex: tab.windowIndex - 1 }
+        : {})
     };
   });
 
@@ -180,9 +204,15 @@ export function createThreadedWorkspaceRecord(
   const threads: WorkspaceThread[] = [];
   const seenUrls = new Set<string>();
 
-  for (const group of validGroups) {
+  validGroups.forEach((group, groupIdx) => {
     const threadId = createId();
     const threadTabIds: string[] = [];
+    const nativeColorRaw = group.tabs.find(
+      (t) => t.nativeGroupColor && VALID_CHROME_COLORS.has(t.nativeGroupColor)
+    )?.nativeGroupColor;
+    const threadColor: ChromeTabGroupColor =
+      (nativeColorRaw as ChromeTabGroupColor | undefined) ??
+      DEFAULT_THREAD_COLOR_CYCLE[groupIdx % DEFAULT_THREAD_COLOR_CYCLE.length];
 
     for (const tab of group.tabs) {
       const checked = validateSafeUrl(tab.url);
@@ -199,7 +229,10 @@ export function createThreadedWorkspaceRecord(
         faviconUrl: tab.faviconUrl,
         position: savedTabs.length,
         pinned: Boolean(tab.pinned),
-        threadId
+        threadId,
+        ...(typeof tab.windowIndex === 'number' && tab.windowIndex >= 1
+          ? { windowGroupIndex: tab.windowIndex - 1 }
+          : {})
       });
     }
 
@@ -207,11 +240,12 @@ export function createThreadedWorkspaceRecord(
       threads.push({
         id: threadId,
         name: group.name,
+        color: threadColor,
         reason: group.reason,
         tabIds: threadTabIds
       });
     }
-  }
+  });
 
   if (savedTabs.length === 0) {
     throw new Error('No valid tabs found in the selected groups.');
@@ -810,4 +844,142 @@ export function formatWorkspaceBriefMarkdown(workspace: Workspace): string {
   }
 
   return lines.join('\n').trim();
+}
+
+/**
+ * Generates a truthful deterministic capture-note prefill from selected LiveTabs
+ * without any external AI calls. User always owns and can edit before saving.
+ */
+export function buildDeterministicCaptureDraft(
+  tabs: LiveTab[],
+  fallbackName = ''
+): { suggestedName: string; whereLeftOff: string; nextStep: string } {
+  if (tabs.length === 0) {
+    return { suggestedName: fallbackName, whereLeftOff: '', nextStep: '' };
+  }
+  const activeTab = tabs.find((t) => t.active) ?? tabs[0];
+  const domains = Array.from(
+    new Set(tabs.map((t) => extractDomain(t.url)).filter(Boolean))
+  ).slice(0, 3);
+  const entities = Array.from(
+    new Set(tabs.flatMap((t) => extractDevEntityKeys(t.title, t.url)))
+  ).slice(0, 2);
+
+  const entityText = entities
+    .map((e) => e.replace(/^[a-z]+:/, ''))
+    .join(', ');
+  const suggestedName =
+    fallbackName.trim() ||
+    (entityText ? `${entityText} (${domains[0] ?? 'Task'})` : activeTab.title.slice(0, 48));
+
+  const whereLeftOff = `Paused ${tabs.length} tab${tabs.length === 1 ? '' : 's'} (${domains.join(', ')}); last active on "${activeTab.title}".`;
+  const nextStep = `Review "${activeTab.title}" and finish the remaining open pages.`;
+
+  return { suggestedName, whereLeftOff, nextStep };
+}
+
+export function recordParkOperationInStore(
+  store: ContextStore,
+  params: {
+    workspaceId: string;
+    workspaceName: string;
+    checkpointId?: string;
+    tabs: LiveTab[];
+    closedTabCount: number;
+    threadIdByUrl?: Record<string, string>;
+  },
+  now = Date.now()
+): { store: ContextStore; parkOperation: ParkOperation } {
+  const snapshots: ParkedTabSnapshot[] = params.tabs
+    .filter((t) => !t.isRestricted && !t.isInternal)
+    .map((t, idx) => ({
+      url: t.url,
+      title: t.title,
+      faviconUrl: t.faviconUrl,
+      position: typeof t.position === 'number' ? t.position : idx,
+      pinned: Boolean(t.pinned),
+      active: Boolean(t.active),
+      originalWindowId: t.windowId,
+      windowIndex: t.windowIndex,
+      ...(params.threadIdByUrl?.[normalizeUrlForComparison(t.url)]
+        ? { threadId: params.threadIdByUrl[normalizeUrlForComparison(t.url)] }
+        : {})
+    }));
+
+  const parkOperation: ParkOperation = {
+    id: createId(),
+    workspaceId: params.workspaceId,
+    workspaceName: params.workspaceName,
+    ...(params.checkpointId ? { checkpointId: params.checkpointId } : {}),
+    status: 'committed',
+    tabs: snapshots,
+    closedTabCount: params.closedTabCount,
+    createdAt: now
+  };
+
+  const recoveryEntry: RecoveryRecord = {
+    id: createId(),
+    recordType: 'park_snapshot',
+    label: `Parked "${params.workspaceName}" (${snapshots.length} tabs closed cleanly)`,
+    relatedWorkspaceId: params.workspaceId,
+    tabCount: snapshots.length,
+    liveTabsSnapshot: snapshots.map((s) => ({
+      title: s.title,
+      url: s.url,
+      domain: extractDomain(s.url),
+      faviconUrl: s.faviconUrl,
+      pinned: s.pinned,
+      windowIndex: s.windowIndex
+    })),
+    createdAt: now,
+    expiresAt: now + THIRTY_DAYS_MS
+  };
+
+  const withRecord: ContextStore = {
+    ...store,
+    parkOperations: [parkOperation, ...(store.parkOperations ?? [])].slice(0, 30),
+    recoveryRecords: [recoveryEntry, ...store.recoveryRecords].slice(0, 40)
+  };
+
+  return {
+    store: appendActivityEvent(
+      withRecord,
+      {
+        eventType: 'workspace_parked',
+        entityId: params.workspaceId,
+        summary: `Parked "${params.workspaceName}" and closed ${params.closedTabCount} tab(s)`
+      },
+      now
+    ),
+    parkOperation
+  };
+}
+
+export function markParkOperationUndoneInStore(
+  store: ContextStore,
+  parkId: string,
+  summary: string,
+  now = Date.now()
+): ContextStore {
+  const target = (store.parkOperations ?? []).find((p) => p.id === parkId);
+  if (!target) return store;
+
+  const updated: ContextStore = {
+    ...store,
+    parkOperations: (store.parkOperations ?? []).map((p) =>
+      p.id === parkId
+        ? { ...p, status: 'undone', undoneAt: now, undoResultSummary: summary }
+        : p
+    )
+  };
+
+  return appendActivityEvent(
+    updated,
+    {
+      eventType: 'workspace_park_undone',
+      entityId: target.workspaceId,
+      summary: `Undid Park for "${target.workspaceName}": ${summary}`
+    },
+    now
+  );
 }

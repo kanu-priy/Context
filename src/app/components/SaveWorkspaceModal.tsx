@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowRight, Bookmark, Flag, Layers, X } from 'lucide-react';
-import { AutoGroup, LiveTab } from '../types';
+import { ArrowRight, Bookmark, Flag, Layers, Sparkles, X } from 'lucide-react';
+import { AiSettings, AutoGroup, LiveTab, Workspace } from '../types';
+import { generateAiCaptureDraft } from '../../ai/aiService';
+import { buildDeterministicCaptureDraft } from '../../workspace/workspaceService';
 import { validateSafeUrl } from '../../utils/url';
 import { TabRow } from './TabRow';
 
@@ -9,6 +11,9 @@ interface SaveWorkspaceModalProps {
   initialName?: string;
   tabs: LiveTab[];
   groupsToSave?: AutoGroup[];
+  existingWorkspaces?: Workspace[];
+  aiSettings?: AiSettings;
+  excludedDomains?: string[];
   saving: boolean;
   onClose: () => void;
   onSave: (payload: {
@@ -18,6 +23,7 @@ interface SaveWorkspaceModalProps {
     tabs: LiveTab[];
     groupsToSave?: AutoGroup[];
     parkAndClose?: boolean;
+    existingWorkspaceId?: string;
   }) => Promise<void>;
 }
 
@@ -25,15 +31,22 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
   initialName = '',
   tabs,
   groupsToSave,
+  existingWorkspaces = [],
+  aiSettings,
+  excludedDomains = [],
   saving,
   onClose,
   onSave
 }) => {
   const isMultiThread = Boolean(groupsToSave && groupsToSave.length > 0);
+  const [targetMode, setTargetMode] = useState<'new' | 'existing'>('new');
+  const [selectedExistingId, setSelectedExistingId] = useState<string>(existingWorkspaces[0]?.id ?? '');
   const [name, setName] = useState(initialName);
   const [contextNote, setContextNote] = useState('');
   const [nextStep, setNextStep] = useState('');
   const [parkAndClose, setParkAndClose] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
+  const [draftHint, setDraftHint] = useState<string | null>(null);
   const [includedTabs, setIncludedTabs] = useState<LiveTab[]>(tabs);
   const [includedGroups, setIncludedGroups] = useState<AutoGroup[]>(groupsToSave ?? []);
   const [error, setError] = useState<string | null>(null);
@@ -54,10 +67,50 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
     setIncludedGroups((prev) => prev.filter((g) => g.id !== groupId));
   };
 
+  const handleDraftWithAi = async () => {
+    const sourceTabs = isMultiThread
+      ? includedGroups.flatMap((g) => g.tabs)
+      : includedTabs;
+    if (sourceTabs.length === 0) return;
+
+    setDraftingAi(true);
+    setDraftHint(null);
+    try {
+      if (aiSettings && aiSettings.provider !== 'disabled') {
+        const res = await generateAiCaptureDraft({
+          tabs: sourceTabs,
+          fallbackName: name || initialName,
+          aiSettings,
+          excludedDomains
+        });
+        if (!name.trim()) setName(res.suggestedName);
+        if (!contextNote.trim()) setContextNote(res.whereLeftOff);
+        if (!nextStep.trim()) setNextStep(res.nextStep);
+        setDraftHint(
+          res.isFallback
+            ? 'AI provider unavailable — applied local deterministic draft (all fields editable).'
+            : `Drafted via ${res.providerUsed.replace(/_/g, ' ')} from sanitized metadata.`
+        );
+      } else {
+        const det = buildDeterministicCaptureDraft(sourceTabs, name || initialName);
+        if (!name.trim()) setName(det.suggestedName);
+        if (!contextNote.trim()) setContextNote(det.whereLeftOff);
+        if (!nextStep.trim()) setNextStep(det.nextStep);
+        setDraftHint('Prefilled from local tab titles and entities (AI disabled).');
+      }
+    } finally {
+      setDraftingAi(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
+    if (targetMode === 'new' && !name.trim()) {
       setError('Give this workspace a short, recognizable name.');
+      return;
+    }
+    if (targetMode === 'existing' && !selectedExistingId) {
+      setError('Choose an existing workspace to append these tabs to.');
       return;
     }
     if (isMultiThread ? includedGroups.length === 0 : includedTabs.length === 0) {
@@ -66,12 +119,13 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
     }
     setError(null);
     await onSave({
-      name: name.trim(),
+      name: name.trim() || 'Updated Workspace',
       contextNote: contextNote.trim(),
       nextStep: nextStep.trim(),
       tabs: includedTabs,
       groupsToSave: isMultiThread ? includedGroups : undefined,
-      parkAndClose
+      parkAndClose,
+      ...(targetMode === 'existing' ? { existingWorkspaceId: selectedExistingId } : {})
     });
   };
 
@@ -111,77 +165,156 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
               </div>
             )}
 
-            <div className="field-group">
-              <label htmlFor="ws-name" className="field-label">
-                Workspace name
-              </label>
-              <input
-                id="ws-name"
-                type="text"
-                className="input"
-                placeholder="e.g., Auth Flow Debugging or Kyoto Trip Plan"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                autoFocus
-              />
-            </div>
+            {existingWorkspaces.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div className="segmented-tabs" role="group" aria-label="Save target">
+                  <button
+                    type="button"
+                    className={`seg-tab ${targetMode === 'new' ? 'active' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setTargetMode('new')}
+                  >
+                    New workspace
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-tab ${targetMode === 'existing' ? 'active' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setTargetMode('existing')}
+                  >
+                    Add to existing ({existingWorkspaces.length})
+                  </button>
+                </div>
 
-            <div className="brief-field-card">
-              <div className="brief-field-header">
-                <span className="brief-icon-dot" aria-hidden="true">
-                  <Flag size={12} />
-                </span>
-                <label htmlFor="ws-context-note" className="field-label">
-                  Where I left off
-                </label>
+                {targetMode === 'new' && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={draftingAi || totalTabCount === 0}
+                    onClick={() => void handleDraftWithAi()}
+                    title="Suggest editable name and notes without overwriting existing text"
+                  >
+                    <Sparkles size={12} />
+                    {draftingAi ? 'Drafting...' : 'Draft with AI'}
+                  </button>
+                )}
               </div>
-              <textarea
-                id="ws-context-note"
-                className="textarea"
-                placeholder="What did you finish or figure out? (e.g., Compared PKCE specs and reproduced the timeout bug.)"
-                value={contextNote}
-                onChange={(e) => setContextNote(e.target.value)}
-              />
-            </div>
+            )}
 
-            <div className="brief-field-card">
-              <div className="brief-field-header">
-                <span className="brief-icon-dot" aria-hidden="true">
-                  <ArrowRight size={12} />
-                </span>
-                <label htmlFor="ws-next-step" className="field-label">
-                  Next step
-                </label>
+            {existingWorkspaces.length === 0 && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={draftingAi || totalTabCount === 0}
+                  onClick={() => void handleDraftWithAi()}
+                  title="Suggest editable name and notes without overwriting existing text"
+                >
+                  <Sparkles size={12} />
+                  {draftingAi ? 'Drafting...' : 'Draft with AI'}
+                </button>
               </div>
+            )}
+
+            {draftHint && (
+              <div style={{ fontSize: 12, color: 'var(--accent)', background: 'var(--accent-tint)', padding: '6px 10px', borderRadius: 8 }}>
+                {draftHint}
+              </div>
+            )}
+
+            {targetMode === 'existing' ? (
+              <div className="field-group">
+                <label htmlFor="existing-ws-select" className="field-label">
+                  Add references to existing workspace
+                </label>
+                <select
+                  id="existing-ws-select"
+                  className="select"
+                  value={selectedExistingId}
+                  onChange={(e) => setSelectedExistingId(e.target.value)}
+                >
+                  {existingWorkspaces.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.name} ({ws.tabs.length} saved tabs)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <>
+                <div className="field-group">
+                  <label htmlFor="ws-name" className="field-label">
+                    Workspace name
+                  </label>
+                  <input
+                    id="ws-name"
+                    type="text"
+                    className="input"
+                    placeholder="e.g., Auth Flow Debugging or Kyoto Trip Plan"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+
+                <div className="brief-field-card">
+                  <div className="brief-field-header">
+                    <span className="brief-icon-dot" aria-hidden="true">
+                      <Flag size={12} />
+                    </span>
+                    <label htmlFor="ws-context-note" className="field-label">
+                      Where I left off
+                    </label>
+                  </div>
+                  <textarea
+                    id="ws-context-note"
+                    className="textarea"
+                    placeholder="What did you finish or figure out? (e.g., Compared PKCE specs and reproduced the timeout bug.)"
+                    value={contextNote}
+                    onChange={(e) => setContextNote(e.target.value)}
+                  />
+                </div>
+
+                <div className="brief-field-card">
+                  <div className="brief-field-header">
+                    <span className="brief-icon-dot" aria-hidden="true">
+                      <ArrowRight size={12} />
+                    </span>
+                    <label htmlFor="ws-next-step" className="field-label">
+                      Next step
+                    </label>
+                  </div>
+                  <input
+                    id="ws-next-step"
+                    type="text"
+                    className="input"
+                    placeholder="e.g., Patch the retry logic and re-run staging tests."
+                    value={nextStep}
+                    onChange={(e) => setNextStep(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                color: 'var(--text-secondary)',
+                cursor: 'pointer'
+              }}
+            >
               <input
-                id="ws-next-step"
-                type="text"
-                className="input"
-                placeholder="e.g., Patch the retry logic and re-run staging tests."
-                value={nextStep}
-                onChange={(e) => setNextStep(e.target.value)}
+                type="checkbox"
+                checked={parkAndClose}
+                onChange={(e) => setParkAndClose(e.target.checked)}
               />
-              <label
-                style={{
-                  marginTop: 10,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  fontSize: 12.5,
-                  color: 'var(--text-secondary)',
-                  cursor: 'pointer'
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={parkAndClose}
-                  onChange={(e) => setParkAndClose(e.target.checked)}
-                />
-                <span>
-                  Park task: close only these {totalTabCount} saved tab{totalTabCount === 1 ? '' : 's'} after saving (unrelated windows stay open)
-                </span>
-              </label>
-            </div>
+              <span>
+                Park task: close only these {totalTabCount} saved tab{totalTabCount === 1 ? '' : 's'} after saving (unrelated windows stay open)
+              </span>
+            </label>
 
             {isMultiThread ? (
               <div className="field-group">

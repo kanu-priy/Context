@@ -173,6 +173,28 @@ export async function readHeavyStateFromIndexedDb(): Promise<{
   });
 }
 
+export async function isIndexedDbAvailable(): Promise<boolean> {
+  const db = await openContextDb();
+  return Boolean(db);
+}
+
+export async function getStorageQuotaEstimate(): Promise<{
+  quota: number | null;
+  usage: number | null;
+}> {
+  if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      return {
+        quota: typeof est.quota === 'number' ? est.quota : null,
+        usage: typeof est.usage === 'number' ? est.usage : null
+      };
+    } catch {
+      return { quota: null, usage: null };
+    }
+  }
+  return { quota: null, usage: null };
+}
 export async function clearContextIndexedDb(): Promise<void> {
   const db = await openContextDb();
   if (!db) return;

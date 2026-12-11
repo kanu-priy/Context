@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  GitMerge,
   History,
   Layers,
   Network,
@@ -22,14 +23,14 @@ import {
 } from 'lucide-react';
 import { LiveTab, Workspace, WorkspaceStatus } from '../types';
 import { formatAbsoluteTime, formatRelativeTime } from '../../utils/time';
+import { computeWorkspaceDrift } from '../../workspace/driftDetector';
 import { formatWorkspaceBriefMarkdown } from '../../workspace/workspaceService';
-import { normalizeUrlForComparison, validateSafeUrl } from '../../utils/url';
+import { validateSafeUrl } from '../../utils/url';
 import { useContextApp } from '../hooks/useContextApp';
 import { TabRow } from '../components/TabRow';
 import { RestoreBanner } from '../components/RestoreBanner';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { AddTabsModal } from '../components/AddTabsModal';
-import { WorkspaceLaptopIllustration } from '../components/Illustrations';
 import {
   WorkspaceCheckpointsDiffView,
   WorkspaceContextMapView,
@@ -58,6 +59,10 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
     createCheckpoint,
     restoreCheckpoint,
     deleteWorkspace,
+    foldDriftedTabs,
+    recentParkBanner,
+    undoPark,
+    dismissParkBanner,
     openResumePreflight,
     openSavedTab,
     clearRestoreResult,
@@ -97,10 +102,11 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
     [workspace.tabs]
   );
 
-  const liveOverlapCount = useMemo(() => {
-    const liveKeys = new Set(liveTabs.map((t) => normalizeUrlForComparison(t.url)));
-    return workspace.tabs.filter((t) => liveKeys.has(normalizeUrlForComparison(t.url))).length;
-  }, [liveTabs, workspace.tabs]);
+  const liveDrift = useMemo(
+    () => computeWorkspaceDrift(workspace, liveTabs),
+    [liveTabs, workspace]
+  );
+  const liveOverlapCount = liveDrift.openMatches.length;
 
   const handleSaveChanges = async () => {
     if (!nameDraft.trim()) return;
@@ -331,6 +337,32 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
 
       <RestoreBanner result={activeRestoreBanner} onDismiss={clearRestoreResult} />
 
+      {recentParkBanner && (
+        <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <span>
+            <strong>Parked &ldquo;{recentParkBanner.workspaceName}&rdquo;</strong> · Closed {recentParkBanner.closedTabCount} saved tab(s).
+          </span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void undoPark(recentParkBanner.id)}
+            >
+              <RotateCcw size={13} />
+              Undo Park
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={dismissParkBanner}
+              aria-label="Dismiss Park notice"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {activeWorkspaceDetailTab === 'threads' && <WorkspaceThreadsView workspace={workspace} />}
       {activeWorkspaceDetailTab === 'studio' && <WorkspaceStudioView workspace={workspace} />}
       {activeWorkspaceDetailTab === 'map' && <WorkspaceContextMapView workspace={workspace} />}
@@ -338,9 +370,23 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
 
       {activeWorkspaceDetailTab === 'overview' && (
         <>
-          <div className="detail-layout">
-            <WorkspaceLaptopIllustration tabCount={orderedTabs.length} />
+          {liveDrift.newRelatedTabs.length > 0 && (
+            <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <span>
+                <strong>Live Drift Detected:</strong> {liveDrift.newRelatedTabs.length} new open tab(s) match this workspace across your Chrome windows.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => void foldDriftedTabs(workspace.id)}
+              >
+                <GitMerge size={13} />
+                Fold +{liveDrift.newRelatedTabs.length} drifted tabs
+              </button>
+            </div>
+          )}
 
+          <div style={{ marginBottom: 20 }}>
             <section className="brief-panel" aria-label="Workspace context notes">
               <div className="brief-grid">
                 <div className="brief-field-card">

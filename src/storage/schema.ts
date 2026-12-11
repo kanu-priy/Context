@@ -1,14 +1,20 @@
 import {
   ActivityEvent,
+  AiProviderMode,
+  AiSettings,
+  ChromeTabGroupColor,
   ContextStoreV2,
   CURRENT_SCHEMA_VERSION,
   GroupCorrections,
   LockedGroupSnapshot,
+  ParkedTabSnapshot,
+  ParkOperation,
   RecoveryRecord,
   RestoreOperation,
   RestoreRun,
   SavedTab,
   ThemePalette,
+  UiDensity,
   UserSettings,
   Workspace,
   WorkspaceCheckpoint,
@@ -18,10 +24,19 @@ import {
 import { createId } from '../utils/id';
 import { isSafeFaviconUrl, validateSafeUrl } from '../utils/url';
 
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  provider: 'disabled',
+  externalConsentGranted: false,
+  ollamaEndpoint: 'http://localhost:11434',
+  ollamaModel: 'llama3.2'
+};
+
 export const DEFAULT_SETTINGS: UserSettings = {
   themePalette: 'studio',
   theme: 'light',
   motionMode: 'system',
+  uiDensity: 'comfortable',
+  aiSettings: { ...DEFAULT_AI_SETTINGS },
   restoreMode: 'new-window',
   skipAlreadyOpenTabs: true,
   lazyLoadOnRestore: true,
@@ -39,22 +54,31 @@ export const DEFAULT_SETTINGS: UserSettings = {
 export const DEFAULT_GROUP_CORRECTIONS: GroupCorrections = {
   tabAssignments: {},
   renamedSignatures: {},
-  lockedGroups: []
+  lockedGroups: [],
+  excludedTabUrls: [],
+  dismissedSignatures: []
 };
 
 export function createEmptyStore(): ContextStoreV2 {
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     workspaces: [],
-    settings: { ...DEFAULT_SETTINGS, excludedDomains: [] },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      aiSettings: { ...DEFAULT_AI_SETTINGS },
+      excludedDomains: []
+    },
     groupCorrections: {
       tabAssignments: {},
       renamedSignatures: {},
-      lockedGroups: []
+      lockedGroups: [],
+      excludedTabUrls: [],
+      dismissedSignatures: []
     },
     recoveryRecords: [],
     restoreOperations: [],
     restoreRuns: [],
+    parkOperations: [],
     activityEvents: []
   };
 }
@@ -94,6 +118,18 @@ export function sanitizeSavedTab(raw: unknown, index: number): SavedTab | null {
   };
 }
 
+const VALID_GROUP_COLORS = new Set<ChromeTabGroupColor>([
+  'grey',
+  'blue',
+  'red',
+  'yellow',
+  'green',
+  'pink',
+  'purple',
+  'cyan',
+  'orange'
+]);
+
 function sanitizeThreads(raw: unknown): WorkspaceThread[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const threads: WorkspaceThread[] = [];
@@ -103,6 +139,10 @@ function sanitizeThreads(raw: unknown): WorkspaceThread[] | undefined {
     const name = sanitizeString(obj.name);
     if (!name) continue;
     const reason = sanitizeString(obj.reason);
+    const color =
+      typeof obj.color === 'string' && VALID_GROUP_COLORS.has(obj.color as ChromeTabGroupColor)
+        ? (obj.color as ChromeTabGroupColor)
+        : undefined;
     const tabIds = Array.isArray(obj.tabIds)
       ? obj.tabIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
       : [];
@@ -113,6 +153,7 @@ function sanitizeThreads(raw: unknown): WorkspaceThread[] | undefined {
     threads.push({
       id: sanitizeString(obj.id) || createId(),
       name,
+      ...(color ? { color } : {}),
       ...(reason ? { reason } : {}),
       tabIds,
       ...(obj.isCollapsed === true ? { isCollapsed: true } : {}),
@@ -229,9 +270,36 @@ function sanitizeThemePalette(raw: unknown): ThemePalette {
   return 'studio';
 }
 
+function sanitizeAiSettings(raw: unknown): AiSettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_AI_SETTINGS };
+  const obj = raw as Record<string, unknown>;
+  const providerRaw = obj.provider;
+  const provider: AiProviderMode =
+    providerRaw === 'chrome_builtin' ||
+    providerRaw === 'local_ollama' ||
+    providerRaw === 'byo_openai' ||
+    providerRaw === 'byo_gemini'
+      ? providerRaw
+      : 'disabled';
+  return {
+    provider,
+    externalConsentGranted: Boolean(obj.externalConsentGranted),
+    ollamaEndpoint: sanitizeString(obj.ollamaEndpoint) || DEFAULT_AI_SETTINGS.ollamaEndpoint,
+    ollamaModel: sanitizeString(obj.ollamaModel) || DEFAULT_AI_SETTINGS.ollamaModel,
+    ...(typeof obj.apiKey === 'string' && obj.apiKey.trim() ? { apiKey: obj.apiKey.trim() } : {}),
+    ...(typeof obj.customModel === 'string' && obj.customModel.trim()
+      ? { customModel: obj.customModel.trim() }
+      : {})
+  };
+}
+
 export function sanitizeSettings(raw: unknown): UserSettings {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_SETTINGS, excludedDomains: [] };
+    return {
+      ...DEFAULT_SETTINGS,
+      aiSettings: { ...DEFAULT_AI_SETTINGS },
+      excludedDomains: []
+    };
   }
   const obj = raw as Record<string, unknown>;
   const excludedDomains = Array.isArray(obj.excludedDomains)
@@ -249,11 +317,14 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     obj.theme === 'dark' || obj.theme === 'system' ? obj.theme : 'light';
   const motionMode =
     obj.motionMode === 'full' || obj.motionMode === 'reduced' ? obj.motionMode : 'system';
+  const uiDensity: UiDensity = obj.uiDensity === 'compact' ? 'compact' : 'comfortable';
 
   return {
     themePalette: sanitizeThemePalette(obj.themePalette),
     theme,
     motionMode,
+    uiDensity,
+    aiSettings: sanitizeAiSettings(obj.aiSettings),
     restoreMode: obj.restoreMode === 'current-window' ? 'current-window' : 'new-window',
     skipAlreadyOpenTabs:
       typeof obj.skipAlreadyOpenTabs === 'boolean'
@@ -332,10 +403,19 @@ export function sanitizeGroupCorrections(raw: unknown): GroupCorrections {
     }
   }
 
+  const excludedTabUrls = Array.isArray(obj.excludedTabUrls)
+    ? Array.from(new Set(obj.excludedTabUrls.filter((u): u is string => typeof u === 'string' && Boolean(u.trim()))))
+    : [];
+  const dismissedSignatures = Array.isArray(obj.dismissedSignatures)
+    ? Array.from(new Set(obj.dismissedSignatures.filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))))
+    : [];
+
   return {
     tabAssignments,
     renamedSignatures,
-    lockedGroups
+    lockedGroups,
+    excludedTabUrls,
+    dismissedSignatures
   };
 }
 
@@ -353,6 +433,7 @@ function sanitizeRecoveryRecords(raw: unknown): RecoveryRecord[] {
     const recordType =
       obj.recordType === 'rolling_crash_guard' ||
       obj.recordType === 'pre_restore' ||
+      obj.recordType === 'park_snapshot' ||
       obj.recordType === 'deleted_workspace' ||
       obj.recordType === 'pre_import'
         ? obj.recordType
@@ -461,10 +542,21 @@ function sanitizeRestoreRuns(raw: unknown): RestoreRun[] {
       taskName: sanitizeString(obj.taskName) || 'Task',
       checkpointId: sanitizeString(obj.checkpointId) || 'current',
       status,
-      duplicatePolicy: obj.duplicatePolicy === 'skip_existing' ? 'skip_existing' : 'separate_copies',
+      duplicatePolicy:
+        obj.duplicatePolicy === 'skip_existing' || obj.duplicatePolicy === 'reassemble_window'
+          ? obj.duplicatePolicy
+          : 'separate_copies',
       layoutMode: obj.layoutMode === 'original_windows' ? 'original_windows' : 'single_new_window',
       applyChromeTabGroups: Boolean(obj.applyChromeTabGroups),
+      ...(obj.groupingStrategy === 'preserve_grouping' ||
+      obj.groupingStrategy === 'plain_tabs' ||
+      obj.groupingStrategy === 'original_windows'
+        ? { groupingStrategy: obj.groupingStrategy }
+        : {}),
       chromeGroupsUnavailableReason: sanitizeString(obj.chromeGroupsUnavailableReason) || undefined,
+      ...(Array.isArray(obj.threadVerificationReport)
+        ? { threadVerificationReport: obj.threadVerificationReport }
+        : {}),
       plannedTabIds: Array.isArray(obj.plannedTabIds) ? obj.plannedTabIds.filter((s): s is string => typeof s === 'string') : [],
       targetWindowIds: Array.isArray(obj.targetWindowIds) ? obj.targetWindowIds.filter((n): n is number => typeof n === 'number') : [],
       createdTabIds: Array.isArray(obj.createdTabIds) ? obj.createdTabIds : [],
@@ -474,6 +566,48 @@ function sanitizeRestoreRuns(raw: unknown): RestoreRun[] {
       currentTabTitle: sanitizeString(obj.currentTabTitle) || undefined,
       startedAt: sanitizeTimestamp(obj.startedAt, Date.now()),
       completedAt: typeof obj.completedAt === 'number' ? obj.completedAt : undefined
+    });
+  }
+  return out.slice(0, 30);
+}
+
+function sanitizeParkOperations(raw: unknown): ParkOperation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ParkOperation[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = sanitizeString(obj.id);
+    const workspaceId = sanitizeString(obj.workspaceId);
+    const workspaceName = sanitizeString(obj.workspaceName);
+    if (!id || !workspaceId || !workspaceName) continue;
+    const rawTabs = Array.isArray(obj.tabs) ? obj.tabs : [];
+    const tabs: ParkedTabSnapshot[] = rawTabs
+      .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+      .map((t, idx) => ({
+        url: sanitizeString(t.url),
+        title: sanitizeString(t.title) || sanitizeString(t.url) || 'Tab',
+        faviconUrl: typeof t.faviconUrl === 'string' && isSafeFaviconUrl(t.faviconUrl) ? t.faviconUrl : undefined,
+        position: typeof t.position === 'number' ? t.position : idx,
+        pinned: Boolean(t.pinned),
+        active: Boolean(t.active),
+        originalWindowId: typeof t.originalWindowId === 'number' ? t.originalWindowId : 0,
+        windowIndex: typeof t.windowIndex === 'number' ? t.windowIndex : 1,
+        ...(sanitizeString(t.threadId) ? { threadId: sanitizeString(t.threadId) } : {})
+      }))
+      .filter((t) => Boolean(t.url));
+    if (tabs.length === 0) continue;
+    out.push({
+      id,
+      workspaceId,
+      workspaceName,
+      ...(sanitizeString(obj.checkpointId) ? { checkpointId: sanitizeString(obj.checkpointId) } : {}),
+      status: obj.status === 'undone' ? 'undone' : 'committed',
+      tabs,
+      closedTabCount: typeof obj.closedTabCount === 'number' ? obj.closedTabCount : tabs.length,
+      createdAt: sanitizeTimestamp(obj.createdAt, Date.now()),
+      ...(typeof obj.undoneAt === 'number' ? { undoneAt: obj.undoneAt } : {}),
+      ...(typeof obj.undoResultSummary === 'string' ? { undoResultSummary: obj.undoResultSummary } : {})
     });
   }
   return out.slice(0, 30);
@@ -511,7 +645,11 @@ export function migrateAndValidateStore(raw: unknown): ContextStoreV2 {
     recoveryRecords: sanitizeRecoveryRecords(obj.recoveryRecords),
     restoreOperations: sanitizeRestoreOperations(obj.restoreOperations),
     restoreRuns: sanitizeRestoreRuns(obj.restoreRuns),
-    activityEvents: sanitizeActivityEvents(obj.activityEvents)
+    parkOperations: sanitizeParkOperations(obj.parkOperations),
+    activityEvents: sanitizeActivityEvents(obj.activityEvents),
+    ...(typeof obj.lastPortableExportAt === 'number' && Number.isFinite(obj.lastPortableExportAt)
+      ? { lastPortableExportAt: obj.lastPortableExportAt }
+      : {})
   };
 }
 

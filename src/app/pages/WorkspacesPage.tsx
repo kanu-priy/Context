@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Pin, Play, Plus, Search } from 'lucide-react';
+import { ArrowRight, GitMerge, Pin, Play, Plus, RotateCcw, Search, X } from 'lucide-react';
 import { LiveTab, WorkspaceStatus } from '../types';
 import { formatRelativeTime } from '../../utils/time';
 import { extractDomain } from '../../utils/url';
@@ -24,6 +24,12 @@ export const WorkspacesPage: React.FC = () => {
     setActiveWorkspaceId,
     setActiveNav,
     createWorkspace,
+    parkWorkspace,
+    undoPark,
+    recentParkBanner,
+    dismissParkBanner,
+    foldDriftedTabs,
+    addTabsToWorkspace,
     openResumePreflight,
     clearRestoreResult
   } = useContextApp();
@@ -79,7 +85,31 @@ export const WorkspacesPage: React.FC = () => {
     contextNote: string;
     nextStep: string;
     tabs: LiveTab[];
+    parkAndClose?: boolean;
+    existingWorkspaceId?: string;
   }) => {
+    if (payload.parkAndClose) {
+      const parked = await parkWorkspace({
+        name: payload.name,
+        contextNote: payload.contextNote,
+        nextStep: payload.nextStep,
+        tabs: payload.tabs,
+        existingWorkspaceId: payload.existingWorkspaceId
+      });
+      if (parked) {
+        setCreateModalOpen(false);
+        setActiveWorkspaceId(parked.workspace.id);
+      }
+      return;
+    }
+    if (payload.existingWorkspaceId) {
+      const ok = await addTabsToWorkspace(payload.existingWorkspaceId, payload.tabs);
+      if (ok) {
+        setCreateModalOpen(false);
+        setActiveWorkspaceId(payload.existingWorkspaceId);
+      }
+      return;
+    }
     const created = await createWorkspace(payload);
     if (created) {
       setCreateModalOpen(false);
@@ -116,6 +146,32 @@ export const WorkspacesPage: React.FC = () => {
       </header>
 
       <RestoreBanner result={restoreResult} onDismiss={clearRestoreResult} />
+
+      {recentParkBanner && recentParkBanner.status === 'committed' && (
+        <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <span>
+            <strong>Parked &ldquo;{recentParkBanner.workspaceName}&rdquo;</strong> · Closed {recentParkBanner.closedTabCount} saved tab(s).
+          </span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void undoPark(recentParkBanner.id)}
+            >
+              <RotateCcw size={13} />
+              Undo Park
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={dismissParkBanner}
+              aria-label="Dismiss Park notice"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {store.workspaces.length === 0 ? (
         <EmptyState
@@ -189,80 +245,68 @@ export const WorkspacesPage: React.FC = () => {
               }
             />
           ) : (
-            <div className="workspace-list">
+            <div className="workspace-collection">
               {filteredWorkspaces.map((ws) => {
                 const doneCount = ws.tabs.filter((t) => t.done).length;
-                const previewTabs = ws.tabs.slice(0, 5);
-                const extraTabs = Math.max(0, ws.tabs.length - 5);
+                const previewTabs = ws.tabs.slice(0, 4);
+                const extraTabs = Math.max(0, ws.tabs.length - 4);
                 const isRestoring = restoringWorkspaceId === ws.id;
                 const status = ws.status ?? 'active';
                 const drift = computeWorkspaceDrift(ws, liveTabs);
 
                 return (
-                  <article key={ws.id} className="workspace-card">
+                  <article key={ws.id} className="workspace-list-row">
                     <button
                       type="button"
-                      className="workspace-card-main"
+                      className="workspace-list-main"
                       onClick={() => setActiveWorkspaceId(ws.id)}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-                        {ws.isPinned && <Pin size={13} color="var(--accent)" />}
-                        <h2 className="workspace-row-title" style={{ margin: 0 }}>{ws.name}</h2>
-                        {status !== 'active' && (
-                          <span className={`pill-status status-${status}`}>
-                            {status}
-                          </span>
-                        )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {ws.isPinned && <Pin size={12} color="var(--accent)" />}
+                        <span role="heading" aria-level={2} className="workspace-row-title" style={{ fontSize: 15.5 }}>{ws.name}</span>
+                        <span className={`pill-status status-${status}`}>{status}</span>
                         <span className="badge">
                           {doneCount > 0
                             ? `${doneCount}/${ws.tabs.length} reviewed`
-                            : `${ws.tabs.length} tab${ws.tabs.length === 1 ? '' : 's'}`}
+                            : `${ws.tabs.length} ref${ws.tabs.length === 1 ? '' : 's'}`}
                         </span>
                         {ws.threads && ws.threads.length > 0 && (
-                          <span className="badge">{ws.threads.length} threads</span>
+                          <span className="badge">{ws.threads.length} thread{ws.threads.length === 1 ? '' : 's'}</span>
                         )}
                         {drift.hasDrift && (
                           <span className="pill-status status-active" title="Matching tabs currently open in your browser">
                             {drift.openMatches.length > 0 ? `${drift.openMatches.length} open now` : ''}
                             {drift.openMatches.length > 0 && drift.newRelatedTabs.length > 0 ? ' · ' : ''}
-                            {drift.newRelatedTabs.length > 0 ? `+${drift.newRelatedTabs.length} new match` : ''}
+                            {drift.newRelatedTabs.length > 0 ? `+${drift.newRelatedTabs.length} drifted` : ''}
                           </span>
                         )}
-                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                           Updated {formatRelativeTime(ws.updatedAt)}
                         </span>
                       </div>
 
-                      {ws.contextNote ? (
-                        <p className="workspace-row-note">{ws.contextNote}</p>
-                      ) : ws.description ? (
-                        <p className="workspace-row-note">{ws.description}</p>
-                      ) : (
-                        <p className="workspace-row-note" style={{ color: 'var(--text-muted)' }}>
-                          No progress note recorded yet.
-                        </p>
-                      )}
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 2 }}>
+                        <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 460, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {ws.contextNote || ws.description || 'No progress note recorded yet.'}
+                        </span>
                         {ws.nextStep && (
-                          <span className="workspace-row-next">
-                            <ArrowRight size={12} />
+                          <span className="workspace-row-next" style={{ fontSize: 12 }}>
+                            <ArrowRight size={11} />
                             Next: {ws.nextStep}
                           </span>
                         )}
-
                         <div className="popup-favicon-row" style={{ margin: 0 }}>
                           {previewTabs.map((t) => (
-                            <span key={t.id} className="popup-favicon-chip" style={{ width: 22, height: 22, fontSize: 10 }} title={t.title}>
+                            <span key={t.id} className="popup-favicon-chip" style={{ width: 20, height: 20, fontSize: 9.5 }} title={t.title}>
                               {t.faviconUrl ? (
-                                <img src={t.faviconUrl} alt="" style={{ width: 13, height: 13 }} />
+                                <img src={t.faviconUrl} alt="" style={{ width: 12, height: 12 }} />
                               ) : (
                                 (extractDomain(t.url)[0] || '?').toUpperCase()
                               )}
                             </span>
                           ))}
                           {extraTabs > 0 && (
-                            <span className="popup-favicon-chip" style={{ width: 22, height: 22, fontSize: 10 }}>
+                            <span className="popup-favicon-chip" style={{ width: 20, height: 20, fontSize: 9.5 }}>
                               +{extraTabs}
                             </span>
                           )}
@@ -270,7 +314,18 @@ export const WorkspacesPage: React.FC = () => {
                       </div>
                     </button>
 
-                    <div className="workspace-card-side">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      {drift.newRelatedTabs.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          onClick={() => void foldDriftedTabs(ws.id)}
+                          title={`Fold ${drift.newRelatedTabs.length} newly matched live tabs into this workspace`}
+                        >
+                          <GitMerge size={12} />
+                          Fold +{drift.newRelatedTabs.length}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
@@ -292,6 +347,9 @@ export const WorkspacesPage: React.FC = () => {
       <SaveWorkspaceModal
         open={createModalOpen}
         tabs={selectableLiveTabs}
+        existingWorkspaces={store.workspaces}
+        aiSettings={store.settings.aiSettings}
+        excludedDomains={store.settings.excludedDomains}
         saving={saving}
         onClose={() => setCreateModalOpen(false)}
         onSave={handleQuickCreate}

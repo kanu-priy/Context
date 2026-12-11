@@ -382,6 +382,8 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
   const [accessibleListMode, setAccessibleListMode] = useState(false);
   const [threadFilter, setThreadFilter] = useState<string>('all');
   const [selectedTab, setSelectedTab] = useState<SavedTab | null>(null);
+  const [mapZoom, setMapZoom] = useState<number>(1);
+  const [mapOffset, setMapOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const openUrls = useMemo(
     () => new Set(liveTabs.map((t) => normalizeUrlForComparison(t.url))),
@@ -451,14 +453,53 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
           )}
         </div>
 
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => setAccessibleListMode((v) => !v)}
-        >
-          {accessibleListMode ? <Network size={13} /> : <List size={13} />}
-          {accessibleListMode ? 'Visual Graph View' : 'Accessible Tree View'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {!accessibleListMode && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() => setMapZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                aria-label="Zoom out map"
+                title="Zoom out"
+              >
+                -
+              </button>
+              <span className="mono" style={{ fontSize: 11.5, minWidth: 42, textAlign: 'center' }}>
+                {Math.round(mapZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() => setMapZoom((z) => Math.min(1.8, Number((z + 0.15).toFixed(2))))}
+                aria-label="Zoom in map"
+                title="Zoom in"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() => {
+                  setMapZoom(1);
+                  setMapOffset({ x: 0, y: 0 });
+                }}
+                title="Reset map zoom and pan"
+              >
+                Reset
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setAccessibleListMode((v) => !v)}
+          >
+            {accessibleListMode ? <Network size={13} /> : <List size={13} />}
+            {accessibleListMode ? 'Visual Graph View' : 'Accessible Tree View'}
+          </button>
+        </div>
       </div>
 
       {accessibleListMode ? (
@@ -492,7 +533,12 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
         </div>
       ) : (
         <div className="context-map-canvas">
-          <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 440, display: 'block' }} role="img" aria-label={`Spatial map of ${workspace.name}`}>
+          <svg
+            viewBox={`${(width - width / mapZoom) / 2 - mapOffset.x} ${(height - height / mapZoom) / 2 - mapOffset.y} ${width / mapZoom} ${height / mapZoom}`}
+            style={{ width: '100%', height: 440, display: 'block', cursor: 'grab' }}
+            role="img"
+            aria-label={`Spatial map of ${workspace.name}`}
+          >
             {/* Edges & Thread Cluster Rings */}
             {clusters.map((cluster, cIdx) => {
               const angle = (cIdx / Math.max(1, clusters.length)) * Math.PI * 2 - Math.PI / 2;
@@ -512,10 +558,10 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
                   />
                   {cluster.tabs.slice(0, 12).map((tab, tIdx) => {
                     const total = Math.min(cluster.tabs.length, 12);
-                    const spread = (tIdx - (total - 1) / 2) * (clusters.length === 1 ? 0.42 : 0.45);
+                    const spread = (tIdx - (total - 1) / 2) * (clusters.length === 1 ? 0.56 : 0.48);
                     const tAngle = angle + spread;
-                    const radius = clusters.length === 1 ? 145 : 95;
-                    const nx = Math.max(70, Math.min(width - 70, tx + Math.cos(tAngle) * radius));
+                    const radius = clusters.length === 1 ? 195 + (tIdx % 2 === 0 ? 18 : -10) : 95;
+                    const nx = Math.max(85, Math.min(width - 85, tx + Math.cos(tAngle) * radius));
                     const ny = Math.max(44, Math.min(height - 44, ty + Math.sin(tAngle) * radius));
                     const isLive = openUrls.has(normalizeUrlForComparison(tab.url));
                     const isSelected = selectedTab?.id === tab.id;
@@ -545,7 +591,7 @@ export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ wo
                         />
                         <text
                           x={nx}
-                          y={ny + 19}
+                          y={ny - 14}
                           textAnchor="middle"
                           fontSize="10.5"
                           fill="var(--text-primary)"

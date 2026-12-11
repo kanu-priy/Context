@@ -1,6 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Lock, Moon, PanelRight, Play, Sparkles, Sun } from 'lucide-react';
-import { ContextStore, LiveTab, Workspace } from '../app/types';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Lock,
+  Moon,
+  PanelRight,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Wand2
+} from 'lucide-react';
+import { ContextStore, LiveTab, ParkOperation, Workspace } from '../app/types';
 import {
   closeSpecificLiveTabs,
   isChromeExtensionContext,
@@ -16,9 +27,12 @@ import { loadStore, saveStore } from '../storage/storageService';
 import {
   addWorkspaceToStore,
   createWorkspaceRecord,
-  markWorkspaceOpenedInStore
+  markParkOperationUndoneInStore,
+  markWorkspaceOpenedInStore,
+  recordParkOperationInStore
 } from '../workspace/workspaceService';
-import { restoreWorkspace } from '../workspace/restoreService';
+import { restoreWorkspace, undoParkOperation } from '../workspace/restoreService';
+import { generateAiCaptureDraft } from '../ai/aiService';
 import { ContextLeafLogo } from '../app/components/Illustrations';
 import { extractDomain } from '../utils/url';
 
@@ -35,6 +49,8 @@ export const PopupApp: React.FC = () => {
   const [quickParkAndClose, setQuickParkAndClose] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [undoingPark, setUndoingPark] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -45,6 +61,7 @@ export const PopupApp: React.FC = () => {
         setStore(loaded);
         document.documentElement.setAttribute('data-palette', loaded.settings.themePalette);
         document.documentElement.setAttribute('data-theme', resolveThemeMode(loaded.settings.theme));
+        document.documentElement.setAttribute('data-density', loaded.settings.uiDensity ?? 'comfortable');
 
         try {
           const tabRes = await queryCurrentTabs(loaded.settings.excludedDomains, {
@@ -103,6 +120,26 @@ export const PopupApp: React.FC = () => {
     setQuickSaveOpen(true);
   };
 
+  const handleQuickDraft = async () => {
+    const targetTabs = topSuggestion ? topSuggestion.tabs : focusedTabs;
+    if (targetTabs.length === 0) return;
+    setDrafting(true);
+    try {
+      const draft = await generateAiCaptureDraft({
+        tabs: targetTabs,
+        fallbackName: topSuggestion?.suggestedName ?? '',
+        aiSettings: store.settings.aiSettings,
+        excludedDomains: store.settings.excludedDomains,
+        excludedTabUrls: store.groupCorrections.excludedTabUrls
+      });
+      if (!quickName.trim() && draft.suggestedName) setQuickName(draft.suggestedName);
+      if (!quickNote.trim() && draft.whereLeftOff) setQuickNote(draft.whereLeftOff);
+      if (!quickNext.trim() && draft.nextStep) setQuickNext(draft.nextStep);
+    } finally {
+      setDrafting(false);
+    }
+  };
+
   const handleQuickSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetTabs = topSuggestion ? topSuggestion.tabs : focusedTabs;
@@ -116,32 +153,67 @@ export const PopupApp: React.FC = () => {
         nextStep: quickNext,
         tabs: targetTabs
       });
-      const updated = addWorkspaceToStore(store, ws);
-      const saved = await saveStore(updated);
-      setStore(saved);
+      let nextStore = addWorkspaceToStore(store, ws);
+      let parkCount = 0;
 
-      let closedCount = 0;
       if (quickParkAndClose) {
-        closedCount = await closeSpecificLiveTabs(targetTabs);
-        if (closedCount > 0) {
+        const closableCount = targetTabs.filter((t) => typeof t.chromeTabId === 'number').length;
+        const parked = recordParkOperationInStore(nextStore, {
+          workspaceId: ws.id,
+          workspaceName: ws.name,
+          checkpointId: ws.checkpoints?.[0]?.id,
+          tabs: targetTabs,
+          closedTabCount: closableCount
+        });
+        nextStore = parked.store;
+        // Commit workspace + durable Park operation record before closing tabs
+        const saved = await saveStore(nextStore);
+        setStore(saved);
+
+        parkCount = await closeSpecificLiveTabs(targetTabs);
+        if (parkCount > 0) {
           const remainingTabs = liveTabs.filter(
             (lt) => !targetTabs.some((tt) => tt.chromeTabId !== undefined && tt.chromeTabId === lt.chromeTabId)
           );
           setLiveTabs(remainingTabs);
         }
+      } else {
+        const saved = await saveStore(nextStore);
+        setStore(saved);
       }
 
       setQuickSaveOpen(false);
       setActiveTab('workspaces');
       setStatusMsg(
-        closedCount > 0
-          ? `Parked "${ws.name}" (${ws.tabs.length} tabs, closed ${closedCount} open tab${closedCount === 1 ? '' : 's'})`
+        quickParkAndClose
+          ? `Parked "${ws.name}" (${ws.tabs.length} tabs, closed ${parkCount} open tab${parkCount === 1 ? '' : 's'})`
           : `Saved "${ws.name}" (${ws.tabs.length} tabs)`
       );
     } finally {
       setSaving(false);
     }
   };
+
+  const handleUndoPark = async (op: ParkOperation) => {
+    if (undoingPark) return;
+    setUndoingPark(true);
+    try {
+      const res = await undoParkOperation(op);
+      if (res.ok) {
+        const nextStore = markParkOperationUndoneInStore(store, op.id, res.message);
+        const saved = await saveStore(nextStore);
+        setStore(saved);
+      }
+      setStatusMsg(res.message);
+    } finally {
+      setUndoingPark(false);
+    }
+  };
+
+  const latestCommittedPark = useMemo(
+    () => store.parkOperations.find((p) => p.status === 'committed') ?? null,
+    [store.parkOperations]
+  );
 
   const handleResume = async (ws: Workspace) => {
     const res = await restoreWorkspace(ws, {
@@ -261,6 +333,26 @@ export const PopupApp: React.FC = () => {
         </div>
       )}
 
+      {latestCommittedPark && (
+        <div
+          className="banner banner-info"
+          style={{ marginBottom: 0, padding: '7px 10px', fontSize: 11.5, justifyContent: 'space-between', gap: 8 }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            Parked &ldquo;{latestCommittedPark.workspaceName}&rdquo;
+          </span>
+          <button
+            type="button"
+            className="btn btn-xs"
+            disabled={undoingPark}
+            onClick={() => void handleUndoPark(latestCommittedPark)}
+          >
+            <RotateCcw size={11} />
+            {undoingPark ? 'Reopening...' : 'Undo Park'}
+          </button>
+        </div>
+      )}
+
       {activeTab === 'current' && (
         <section className="popup-section">
           {permissionDenied ? (
@@ -274,8 +366,19 @@ export const PopupApp: React.FC = () => {
             </div>
           ) : quickSaveOpen ? (
             <form className="popup-quick-form" onSubmit={handleQuickSaveSubmit}>
-              <div style={{ fontSize: 12.5, fontWeight: 600 }}>
-                Quick save ({(topSuggestion ? topSuggestion.tabs : focusedTabs).length} tabs)
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                  Quick save ({(topSuggestion ? topSuggestion.tabs : focusedTabs).length} tabs)
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={drafting}
+                  onClick={() => void handleQuickDraft()}
+                >
+                  <Wand2 size={11} />
+                  {drafting ? 'Drafting...' : 'Draft notes'}
+                </button>
               </div>
               <input
                 type="text"

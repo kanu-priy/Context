@@ -1,6 +1,8 @@
-import { ContextStore } from '../app/types';
+import { BackupHealthReport, ContextStore } from '../app/types';
 import {
   clearContextIndexedDb,
+  getStorageQuotaEstimate,
+  isIndexedDbAvailable,
   requestPersistentStorage,
   syncHeavyStateToIndexedDb
 } from './indexedDbClient';
@@ -207,4 +209,54 @@ export async function getStorageUsageBytes(): Promise<number | null> {
 export function exportStoreToJson(store: ContextStore): string {
   const envelope = buildExportEnvelope(store);
   return JSON.stringify(envelope, null, 2);
+}
+
+export async function getBackupHealthReport(
+  store: ContextStore,
+  storageError: string | null = null
+): Promise<BackupHealthReport> {
+  const [usedBytes, idbHealthy, est] = await Promise.all([
+    getStorageUsageBytes(),
+    isIndexedDbAvailable(),
+    getStorageQuotaEstimate()
+  ]);
+
+  const latestLocalSnapshotAt = store.recoveryRecords.length > 0
+    ? Math.max(...store.recoveryRecords.map((r) => r.createdAt))
+    : null;
+
+  const checkpointCount = store.workspaces.reduce(
+    (sum, w) => sum + (w.checkpoints?.length ?? 0),
+    0
+  );
+
+  const warnings: string[] = [];
+  if (storageError) {
+    warnings.push(`Primary storage warning: ${storageError}`);
+  }
+  if (!idbHealthy) {
+    warnings.push('IndexedDB vault unavailable in this context; relying on primary local storage only.');
+  }
+  if (!store.lastPortableExportAt && store.workspaces.length > 0) {
+    warnings.push('No portable JSON backup exported yet. Local snapshots stay on this device only.');
+  } else if (
+    store.lastPortableExportAt &&
+    Date.now() - store.lastPortableExportAt > 14 * 24 * 60 * 60 * 1000
+  ) {
+    warnings.push('Last portable JSON export is over 14 days old.');
+  }
+
+  return {
+    primaryStorageHealthy: !storageError,
+    indexedDbHealthy: idbHealthy,
+    persistenceMode: hasChromeStorage() ? 'chrome_storage_and_idb' : 'preview_localstorage_and_idb',
+    usedBytes,
+    quotaEstimateBytes: est.quota,
+    quotaUsageBytes: est.usage,
+    lastLocalSnapshotAt: latestLocalSnapshotAt,
+    lastPortableExportAt: store.lastPortableExportAt ?? null,
+    workspaceCount: store.workspaces.length,
+    checkpointCount,
+    warnings
+  };
 }
