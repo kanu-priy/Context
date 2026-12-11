@@ -391,7 +391,7 @@ export const CurrentTabsPage: React.FC = () => {
 
           {viewMode === 'groups' ? (
             <div className={`desk-split ${inspectedGroup ? 'with-inspector' : ''}`}>
-              <div>
+              <div style={{ minWidth: 0, maxWidth: '100%' }}>
                 {grouping.groups.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 24 }}>
                     {grouping.groups.map((group) => (

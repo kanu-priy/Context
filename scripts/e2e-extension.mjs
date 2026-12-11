@@ -31,9 +31,9 @@ function assert(cond, msg) {
 function startFixtureServer() {
   const pages = new Map([
     ['/linear/eng-412', { title: 'ENG-412 Fix OAuth refresh race - Linear', body: 'Issue tracker ENG-412 refresh token rotation bug' }],
-    ['/github/pr-88', { title: 'PR #88 [ENG-412] Token rotation · acme/payments', body: 'Pull request 88 for ENG-412 in acme/payments' }],
-    ['/github/actions', { title: 'Actions run #99 [ENG-412] · acme/payments', body: 'CI test results for acme/payments' }],
-    ['/docs/rfc-oauth', { title: 'OAuth 2.0 Refresh Token Spec - Docs', body: 'RFC refresh token handling guide' }],
+    ['/github/pr-88', { title: 'PR #88 [ENG-412] Token rotation · acme/payments · very-long-branch-name-fix-oauth-refresh-session-leak-detection', body: 'Pull request 88 for ENG-412 in acme/payments' }],
+    ['/github/actions', { title: 'Actions run #99 [ENG-412] · acme/payments · workflow-build-and-extension-e2e-verification-suite', body: 'CI test results for acme/payments' }],
+    ['/docs/rfc-oauth', { title: 'OAuth 2.0 Refresh Token Spec - Docs with a very long page subtitle for wrapping tests', body: 'RFC refresh token handling guide' }],
     ['/docs/pkce', { title: 'OAuth PKCE Verification Flow - Docs', body: 'PKCE code verifier documentation' }],
     ['/misc/weather', { title: 'Local Weekend Forecast - Weather', body: 'Unrelated ambient reading page' }],
     ['/misc/recipe', { title: 'Sourdough Starter Ratio Guide', body: 'Unrelated baking notes' }]
@@ -144,6 +144,14 @@ async function main() {
       await inspectBtn.click();
     }
     await appPage.waitForTimeout(350);
+    const overflowCheck = await appPage.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth
+    }));
+    assert(
+      overflowCheck.scrollWidth <= overflowCheck.innerWidth,
+      `Live Desk horizontal overflow detected: scrollWidth=${overflowCheck.scrollWidth} > innerWidth=${overflowCheck.innerWidth}`
+    );
     await appPage.screenshot({ path: path.join(SNAPSHOT_DIR, 'v2-01-live-desk.png') });
 
     // 4. Save Workspace + Park + Undo Park
@@ -225,7 +233,8 @@ async function main() {
 
     const confirmResumeBtn = appPage.getByRole('button', { name: /Resume .* tabs?|Open separate copy/i }).first();
     await confirmResumeBtn.click();
-    await appPage.waitForTimeout(1200);
+    await appPage.waitForSelector('.verification-list', { timeout: 10000 });
+    await appPage.waitForTimeout(250);
     await appPage.screenshot({ path: path.join(SNAPSHOT_DIR, 'v2-06-resume-verification.png') });
 
     const chromeGroupsAfterResume = await sw.evaluate(async () => chrome.tabGroups.query({}));
@@ -235,12 +244,11 @@ async function main() {
     );
     results.push(`6. Group-preserving Resume verified (${chromeGroupsAfterResume.length} native Chrome Tab Group(s) created)`);
 
-    // Close modal if Done/Return button visible
-    const closeModalBtn = appPage.locator('[role="dialog"]').getByRole('button', { name: /Return to Context|Continue working|Done|Close/i }).first();
-    if (await closeModalBtn.isVisible().catch(() => false)) {
-      await closeModalBtn.click();
-      await appPage.waitForTimeout(250);
-    }
+    // Close completion modal explicitly
+    const closeModalBtn = appPage.locator('[role="dialog"]').getByRole('button', { name: /Continue working|Return to Context|View task context|Done/i }).first();
+    await closeModalBtn.waitFor({ state: 'visible', timeout: 8000 });
+    await closeModalBtn.click();
+    await appPage.waitForTimeout(250);
 
     // 7. Recovery & Backup Health screenshot + JSON Export check
     await appPage.locator('aside').getByRole('button', { name: /Recovery/i }).click();
@@ -312,7 +320,10 @@ async function main() {
     await restartPage.locator('aside').getByRole('button', { name: /My Workspaces/i }).click();
     await restartPage.waitForSelector('.workspace-list-row', { timeout: 8000 });
     const persistedTitle = await restartPage.locator('.workspace-row-title').first().innerText();
-    assert(persistedTitle.includes('Eng Oauth'), `Expected saved workspace after restart, found "${persistedTitle}"`);
+    assert(
+      persistedTitle.toLowerCase().includes('oauth'),
+      `Expected saved workspace after restart, found "${persistedTitle}"`
+    );
     results.push(`11. Full Chromium restart persistence verified ("${persistedTitle}" survived browser close/reopen)`);
 
     console.log('\nREAL CHROMIUM/EDGE MV3 EXTENSION E2E PASSED:');

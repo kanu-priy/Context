@@ -8,6 +8,8 @@ html,
 body {
   margin: 0;
   padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -272,7 +274,10 @@ a:focus-visible {
    ========================================================= */
 .app-shell {
   display: flex;
+  width: 100%;
+  max-width: 100%;
   min-height: 100vh;
+  overflow-x: clip;
   background: var(--bg-canvas);
 }
 
@@ -428,13 +433,17 @@ a:focus-visible {
    Main Content & Hero
    ========================================================= */
 .main-content {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
-  padding: var(--space-8) var(--space-8) 80px;
+  max-width: 100%;
+  overflow-x: clip;
+  padding: var(--space-6) var(--space-7) 80px;
 }
 
 .page-container {
-  max-width: 880px;
+  width: 100%;
+  max-width: 1400px;
+  min-width: 0;
   margin: 0 auto;
   animation: pageReveal 0.24s ease-out;
 }
@@ -676,6 +685,9 @@ a:focus-visible {
   border-radius: var(--radius-lg);
   padding: var(--space-4) var(--space-5);
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .auto-group-card.is-locked {
@@ -712,6 +724,9 @@ a:focus-visible {
   border-radius: var(--radius-pill);
   padding: 3px 10px;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .suggestion-box:hover {
@@ -854,6 +869,8 @@ a:focus-visible {
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-sm);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .tab-row {
@@ -863,6 +880,9 @@ a:focus-visible {
   padding: 11px 16px;
   border-bottom: 1px solid var(--border-subtle);
   transition: background-color 0.14s ease;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .tab-row:last-child {
@@ -975,11 +995,15 @@ a:focus-visible {
 }
 
 .tab-meta {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .tab-title {
+  display: block;
+  max-width: 100%;
   font-size: 13.5px;
   font-weight: 500;
   color: var(--text-primary);
@@ -989,6 +1013,8 @@ a:focus-visible {
 }
 
 .tab-domain {
+  display: block;
+  max-width: 100%;
   font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -1001,6 +1027,14 @@ a:focus-visible {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  max-width: 240px;
+}
+
+.tab-badges .select,
+.auto-group-actions .select {
+  max-width: 128px;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .badge {
@@ -1923,13 +1957,20 @@ html[data-palette='greenhouse'] body {
 
 .desk-split {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  width: 100%;
+  min-width: 0;
+}
+
+.desk-split > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .desk-split.with-inspector {
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 310px;
 }
 
 .group-inspector {
