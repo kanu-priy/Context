@@ -104,20 +104,23 @@ async function main() {
     const extId = extIdMatch[1];
     results.push(`1. MV3 extension & service worker loaded (${extId})`);
 
-    // 2. Open realistic multi-domain tabs across browser (including an unrelated misc tab that stays Unsorted)
-    const urlsToOpen = [
+    // 2. Open realistic multi-domain tabs across TWO separate browser windows (including an Unsorted tab in Window 2)
+    const win1Urls = [
       `${base1}/linear/eng-412`,
       `${base2}/github/pr-88`,
       `${base2}/github/actions`,
       `${base1}/docs/rfc-oauth`,
-      `${base1}/docs/pkce`,
-      `${baseMisc}/misc/weather`
+      `${base1}/docs/pkce`
     ];
-    for (const u of urlsToOpen) {
+    for (const u of win1Urls) {
       const p = await browserContext.newPage();
       await p.goto(u, { waitUntil: 'domcontentloaded' });
     }
-    results.push(`2. Opened ${urlsToOpen.length} real HTTP tabs across 127.0.0.1 & localhost`);
+    const win2 = await sw.evaluate(async (url) => {
+      return chrome.windows.create({ url, focused: false });
+    }, `${baseMisc}/misc/weather`);
+    assert(typeof win2?.id === 'number', 'Expected second browser window to be created');
+    results.push(`2. Opened ${win1Urls.length + 1} real HTTP tabs across 2 Chrome windows (127.0.0.1, localhost & unrelated port)`);
 
     // 3. Open full Context app & complete onboarding
     const appPage = await browserContext.newPage();
@@ -283,6 +286,34 @@ async function main() {
     await sidePage.waitForTimeout(350);
     await sidePage.screenshot({ path: path.join(SNAPSHOT_DIR, 'v2-10-sidepanel.png') });
     results.push('10. Extension Side Panel companion verified against real live browser tabs');
+
+    // 11. Browser Restart Persistence verification (close context, relaunch same userDataDir)
+    await browserContext.close();
+    browserContext = await chromium.launchPersistentContext(userDataDir, {
+      executablePath: execPath,
+      headless: false,
+      args: [
+        '--headless=new',
+        `--disable-extensions-except=${DIST_DIR}`,
+        `--load-extension=${DIST_DIR}`,
+        '--no-first-run',
+        '--no-default-browser-check'
+      ],
+      viewport: { width: 1360, height: 860 }
+    });
+    let [swRestarted] = browserContext.serviceWorkers();
+    if (!swRestarted) {
+      swRestarted = await browserContext.waitForEvent('serviceworker', { timeout: 15000 });
+    }
+    const extIdAfterRestart = swRestarted.url().match(/^chrome-extension:\/\/([^/]+)/)?.[1];
+    assert(extIdAfterRestart, 'Extension ID missing after browser restart');
+    const restartPage = await browserContext.newPage();
+    await restartPage.goto(`chrome-extension://${extIdAfterRestart}/index.html`, { waitUntil: 'networkidle' });
+    await restartPage.locator('aside').getByRole('button', { name: /My Workspaces/i }).click();
+    await restartPage.waitForSelector('.workspace-list-row', { timeout: 8000 });
+    const persistedTitle = await restartPage.locator('.workspace-row-title').first().innerText();
+    assert(persistedTitle.includes('Eng Oauth'), `Expected saved workspace after restart, found "${persistedTitle}"`);
+    results.push(`11. Full Chromium restart persistence verified ("${persistedTitle}" survived browser close/reopen)`);
 
     console.log('\nREAL CHROMIUM/EDGE MV3 EXTENSION E2E PASSED:');
     for (const r of results) {

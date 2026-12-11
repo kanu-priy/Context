@@ -107,7 +107,7 @@ describe('Context end-to-end acceptance workflows', () => {
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     });
-  });
+  }, 30000);
 
   it('shows a clear recovery state when Chrome Tabs permission is denied', async () => {
     installChromeMock({

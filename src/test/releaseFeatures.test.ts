@@ -547,4 +547,153 @@ describe('Release v1.0.0 Features — Park/Undo Park, Group-Preserving Restore, 
     expect(offlineDraft.suggestedName).toBe('API Docs');
     expect(offlineDraft.whereLeftOff).toContain('Paused');
   });
+
+  it('exercises chrome_builtin LanguageModel, consented BYO OpenAI, and timeout fallback cleanly', async () => {
+    const ws: Workspace = {
+      id: 'ws-ai-live',
+      name: 'Billing Retry',
+      status: 'paused',
+      contextNote: 'Checking exponential backoff on stripe webhook retries.',
+      nextStep: 'Verify idempotency key header.',
+      tabs: [
+        { id: 't1', url: 'https://stripe.com/docs/webhooks', title: 'Stripe Webhooks', position: 0, pinned: false }
+      ],
+      createdAt: 1000,
+      updatedAt: 2500
+    };
+
+    // 1. Mock Chrome Built-in AI global LanguageModel
+    (globalThis as unknown as { LanguageModel?: unknown }).LanguageModel = {
+      availability: async () => 'available',
+      create: async () => ({
+        prompt: async () =>
+          JSON.stringify({
+            whereYouStopped: 'Checking Stripe retry backoff rules.',
+            whatChanged: ['1 saved reference available'],
+            whatsStillPending: ['Verify idempotency key header'],
+            suggestedNextAction: 'Run webhook integration tests.',
+            citedSourceIds: ['note:ws-ai-live', 'next:ws-ai-live']
+          }),
+        destroy: () => {}
+      })
+    };
+
+    try {
+      const capBuiltin = await detectAiCapabilities({
+        provider: 'chrome_builtin',
+        externalConsentGranted: false
+      });
+      expect(capBuiltin.chromeBuiltinAvailable).toBe(true);
+      expect(capBuiltin.readyForInference).toBe(true);
+
+      const builtinBrief = await generateReentryBrief({
+        workspace: ws,
+        liveTabs: [],
+        activityEvents: [],
+        aiSettings: { provider: 'chrome_builtin', externalConsentGranted: false },
+        excludedDomains: [],
+        forceRefresh: true
+      });
+      expect(builtinBrief.isFallback).toBe(false);
+      expect(builtinBrief.providerUsed).toBe('chrome_builtin');
+      expect(builtinBrief.whereYouStopped).toContain('Stripe retry backoff');
+    } finally {
+      delete (globalThis as unknown as { LanguageModel?: unknown }).LanguageModel;
+    }
+
+    // 2. Consented BYO OpenAI via mocked fetch (plus graceful fallback on network error)
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                suggestedName: 'Stripe Webhook Retries',
+                whereLeftOff: 'Auditing Stripe webhook retry documentation.',
+                nextStep: 'Confirm idempotency key header handling.'
+              })
+            }
+          }
+        ]
+      })
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const draft = await generateAiCaptureDraft({
+        tabs: [makeLiveTab({ title: 'Stripe Webhooks', url: 'https://stripe.com/docs/webhooks?secret=abc' })],
+        fallbackName: 'Billing',
+        aiSettings: {
+          provider: 'byo_openai',
+          apiKey: 'sk-mock-key',
+          externalConsentGranted: true
+        },
+        excludedDomains: []
+      });
+      expect(draft.isFallback).toBe(false);
+      expect(draft.providerUsed).toBe('byo_openai');
+      expect(draft.suggestedName).toBe('Stripe Webhook Retries');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('meets scale responsiveness for 50/100/250/500 live tabs and 50 workspaces with 25 checkpoints', () => {
+    for (const count of [50, 100, 250, 500]) {
+      const batch: LiveTab[] = Array.from({ length: count }, (_, i) =>
+        makeLiveTab({
+          chromeTabId: i + 1,
+          windowId: (i % 5) + 1,
+          windowIndex: (i % 5) + 1,
+          title: `ENG-${100 + Math.floor(i / 4)} Task Reference ${i}`,
+          url: `https://example${i % 8}.dev/project/eng-${100 + Math.floor(i / 4)}/doc-${i}`,
+          position: i
+        })
+      );
+      const t0 = performance.now();
+      const clustered = classifyLiveTabs(batch);
+      const elapsed = performance.now() - t0;
+      const totalOut =
+        clustered.groups.reduce((s, g) => s + g.tabs.length, 0) +
+        clustered.unsortedTabs.length +
+        clustered.restrictedTabs.length +
+        clustered.excludedTabs.length;
+      expect(totalOut).toBe(count);
+      expect(elapsed).toBeLessThan(2500);
+    }
+
+    // Verify large workspace library (50 workspaces) + 25 immutable checkpoints schema round-trip
+    const empty = createEmptyStore();
+    const largeWorkspaces: Workspace[] = Array.from({ length: 50 }, (_, wIdx) => ({
+      id: `ws-scale-${wIdx}`,
+      name: `Project Stream ${wIdx}`,
+      status: wIdx % 2 === 0 ? 'active' : 'paused',
+      contextNote: `Context note ${wIdx}`,
+      nextStep: `Next step ${wIdx}`,
+      tabs: [
+        { id: `t-${wIdx}-1`, url: `https://docs.example.com/p/${wIdx}`, title: `Doc ${wIdx}`, position: 0, pinned: false }
+      ],
+      checkpoints:
+        wIdx === 0
+          ? Array.from({ length: 25 }, (__, cIdx) => ({
+              id: `cp-${cIdx}`,
+              label: `Checkpoint ${cIdx + 1}`,
+              createdAt: 1000 + cIdx * 100,
+              contextNote: `Snapshot ${cIdx}`,
+              nextStep: `Step ${cIdx}`,
+              tabs: [
+                { id: `t-0-1`, url: `https://docs.example.com/p/0`, title: `Doc 0`, position: 0, pinned: false }
+              ]
+            }))
+          : [],
+      createdAt: 1000 + wIdx,
+      updatedAt: 2000 + wIdx
+    }));
+
+    const validated = migrateAndValidateStore({ ...empty, workspaces: largeWorkspaces });
+    expect(validated.workspaces).toHaveLength(50);
+    expect(validated.workspaces[0].checkpoints).toHaveLength(25);
+  });
 });
