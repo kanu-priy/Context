@@ -704,16 +704,18 @@ describe('Release v1.0.0 Features — Park/Undo Park, Group-Preserving Restore, 
 
   it('auto-clusters AI/DSA workflow intents and suggests one-click Unsorted clusters cleanly', async () => {
     const unsortedPool: LiveTab[] = [
-      makeLiveTab({ chromeTabId: 201, title: 'ChatGPT - API Architecture', url: 'https://chatgpt.com/c/abc' }),
-      makeLiveTab({ chromeTabId: 202, title: 'Claude - Schema Review', url: 'https://claude.ai/chat/xyz' }),
+      makeLiveTab({ chromeTabId: 201, windowId: 1, windowIndex: 1, title: 'ChatGPT - API Architecture', url: 'https://chatgpt.com/c/abc' }),
+      makeLiveTab({ chromeTabId: 202, windowId: 2, windowIndex: 2, title: 'Claude - Schema Review', url: 'https://claude.ai/chat/xyz' }),
       makeLiveTab({ chromeTabId: 203, title: 'Inbox (12) - user@gmail.com', url: 'https://mail.google.com/mail/u/0' }),
       makeLiveTab({ chromeTabId: 204, title: 'Sent Mail - user@gmail.com', url: 'https://mail.google.com/mail/u/0/#sent' }),
       makeLiveTab({ chromeTabId: 205, title: 'Weather Today', url: 'https://weather.example.org/local' })
     ];
 
-    // Automatic AI assistants workflow should cluster ChatGPT + Claude immediately
+    // Automatic AI assistants workflow should cluster ChatGPT (W1) + Claude (W2) across windows
     const classified = classifyLiveTabs(unsortedPool);
-    expect(classified.groups.some((g) => g.tabs.length >= 2)).toBe(true);
+    const aiGroup = classified.groups.find((g) => g.tabs.some((t) => t.url.includes('chatgpt.com')));
+    expect(aiGroup).toBeDefined();
+    expect(aiGroup?.tabs.some((t) => t.url.includes('claude.ai'))).toBe(true);
 
     // Deterministic offline Unsorted organizer groups app sessions without hallucinating singletons
     const suggestions = await suggestUnsortedClusters({

@@ -223,7 +223,7 @@ const KNOWN_APP_TOPICS: Array<{ match: RegExp; name: string; reason: string }> =
   }
 ];
 
-function buildDeterministicUnsortedClusters(tabs: LiveTab[]): UnsortedClusterSuggestion[] {
+export function buildDeterministicUnsortedClusters(tabs: LiveTab[]): UnsortedClusterSuggestion[] {
   const buckets = new Map<string, { reason: string; tabs: LiveTab[] }>();
   const leftoverByDomain = new Map<string, LiveTab[]>();
 

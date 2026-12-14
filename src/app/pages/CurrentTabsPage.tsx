@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Chrome,
@@ -18,7 +18,11 @@ import {
 } from 'lucide-react';
 import { AutoGroup, LiveTab } from '../types';
 import { getTabSelectionKey } from '../../grouping/similarity';
-import { suggestUnsortedClusters, UnsortedClusterSuggestion } from '../../ai/aiService';
+import {
+  buildDeterministicUnsortedClusters,
+  suggestUnsortedClusters,
+  UnsortedClusterSuggestion
+} from '../../ai/aiService';
 import { buildDeterministicCaptureDraft } from '../../workspace/workspaceService';
 import { extractDomain } from '../../utils/url';
 import { useContextApp } from '../hooks/useContextApp';
@@ -78,10 +82,54 @@ export const CurrentTabsPage: React.FC = () => {
   const [modalGroups, setModalGroups] = useState<AutoGroup[] | undefined>(undefined);
   const [showRestricted, setShowRestricted] = useState(false);
   const [organizingUnsorted, setOrganizingUnsorted] = useState(false);
-  const [unsortedSuggestions, setUnsortedSuggestions] = useState<UnsortedClusterSuggestion[] | null>(null);
+  const [unsortedDismissed, setUnsortedDismissed] = useState(false);
+  const [aiUnsortedOverride, setAiUnsortedOverride] = useState<UnsortedClusterSuggestion[] | null>(null);
+
+  const deterministicUnsortedSuggestions = useMemo(() => {
+    if (unsortedDismissed || store.settings.discoveryPaused || grouping.unsortedTabs.length < 2) {
+      return [];
+    }
+    return buildDeterministicUnsortedClusters(grouping.unsortedTabs);
+  }, [grouping.unsortedTabs, store.settings.discoveryPaused, unsortedDismissed]);
+
+  const unsortedSuggestions = aiUnsortedOverride ?? deterministicUnsortedSuggestions;
+
+  // Automatically upgrade Unsorted cluster suggestions with configured AI when >= 4 tabs remain
+  useEffect(() => {
+    if (
+      unsortedDismissed ||
+      store.settings.discoveryPaused ||
+      store.settings.aiSettings.provider === 'disabled' ||
+      grouping.unsortedTabs.length < 4
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void suggestUnsortedClusters({
+      unsortedTabs: grouping.unsortedTabs,
+      aiSettings: store.settings.aiSettings,
+      excludedDomains: store.settings.excludedDomains,
+      excludedTabUrls: store.groupCorrections.excludedTabUrls
+    }).then((results) => {
+      if (!cancelled && results.length > 0 && !results[0].isFallback) {
+        setAiUnsortedOverride(results);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    grouping.unsortedTabs,
+    store.groupCorrections.excludedTabUrls,
+    store.settings.aiSettings,
+    store.settings.discoveryPaused,
+    store.settings.excludedDomains,
+    unsortedDismissed
+  ]);
 
   const handleOrganizeUnsorted = async () => {
     setOrganizingUnsorted(true);
+    setUnsortedDismissed(false);
     try {
       const results = await suggestUnsortedClusters({
         unsortedTabs: grouping.unsortedTabs,
@@ -89,7 +137,7 @@ export const CurrentTabsPage: React.FC = () => {
         excludedDomains: store.settings.excludedDomains,
         excludedTabUrls: store.groupCorrections.excludedTabUrls
       });
-      setUnsortedSuggestions(results);
+      setAiUnsortedOverride(results);
     } finally {
       setOrganizingUnsorted(false);
     }
@@ -99,18 +147,18 @@ export const CurrentTabsPage: React.FC = () => {
     await batchAssignTabs(
       suggestion.tabs.map((tab) => ({ tab, groupName: suggestion.name }))
     );
-    setUnsortedSuggestions((prev) =>
+    setAiUnsortedOverride((prev) =>
       prev ? prev.filter((item) => item.id !== suggestion.id) : null
     );
   };
 
   const handleApplyAllUnsortedSuggestions = async () => {
-    if (!unsortedSuggestions || unsortedSuggestions.length === 0) return;
+    if (unsortedSuggestions.length === 0) return;
     const allAssignments = unsortedSuggestions.flatMap((s) =>
       s.tabs.map((tab) => ({ tab, groupName: s.name }))
     );
     await batchAssignTabs(allAssignments);
-    setUnsortedSuggestions(null);
+    setAiUnsortedOverride(null);
   };
 
   const windowsMap = useMemo(() => {
@@ -513,70 +561,67 @@ export const CurrentTabsPage: React.FC = () => {
                       )}
                     </div>
 
-                    {unsortedSuggestions !== null && (
+                    {unsortedSuggestions.length > 0 && (
                       <div className="surface-card" style={{ padding: 14, marginBottom: 12 }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                           <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                            {unsortedSuggestions.length > 0
-                              ? `Suggested ${unsortedSuggestions.length} group(s) from Unsorted tabs:`
-                              : 'Remaining Unsorted tabs look distinct — select 2+ checkboxes above to group manually.'}
+                            Auto-detected {unsortedSuggestions.length} additional group(s) across Unsorted tabs:
                           </span>
                           <div style={{ display: 'flex', gap: 6 }}>
-                            {unsortedSuggestions.length > 0 && (
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-primary"
-                                onClick={() => void handleApplyAllUnsortedSuggestions()}
-                              >
-                                Apply All ({unsortedSuggestions.length})
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              onClick={() => void handleApplyAllUnsortedSuggestions()}
+                            >
+                              Apply All ({unsortedSuggestions.reduce((s, c) => s + c.tabs.length, 0)} tabs)
+                            </button>
                             <button
                               type="button"
                               className="btn btn-xs"
-                              onClick={() => setUnsortedSuggestions(null)}
+                              onClick={() => {
+                                setUnsortedDismissed(true);
+                                setAiUnsortedOverride(null);
+                              }}
                             >
                               Dismiss
                             </button>
                           </div>
                         </div>
 
-                        {unsortedSuggestions.length > 0 && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            {unsortedSuggestions.map((s) => (
-                              <div key={s.id} className="verification-row" style={{ flexWrap: 'wrap' }}>
-                                <div style={{ minWidth: 0, flex: 1 }}>
-                                  <div style={{ fontWeight: 600 }}>
-                                    {s.name} ({s.tabs.length} tabs)
-                                  </div>
-                                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                                    {s.reason}
-                                  </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {unsortedSuggestions.map((s) => (
+                            <div key={s.id} className="verification-row" style={{ flexWrap: 'wrap' }}>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontWeight: 600 }}>
+                                  {s.name} ({s.tabs.length} tabs)
                                 </div>
-                                <div style={{ display: 'flex', gap: 6 }}>
-                                  <button
-                                    type="button"
-                                    className="btn btn-xs btn-primary"
-                                    onClick={() => void handleApplyUnsortedSuggestion(s)}
-                                  >
-                                    Apply
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-xs"
-                                    onClick={() =>
-                                      setUnsortedSuggestions((prev) =>
-                                        prev ? prev.filter((item) => item.id !== s.id) : null
-                                      )
-                                    }
-                                  >
-                                    Skip
-                                  </button>
+                                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                                  {s.reason}
                                 </div>
                               </div>
-                            ))}
-                          </div>
-                        )}
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-primary"
+                                  onClick={() => void handleApplyUnsortedSuggestion(s)}
+                                >
+                                  Apply
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs"
+                                  onClick={() =>
+                                    setAiUnsortedOverride(
+                                      unsortedSuggestions.filter((item) => item.id !== s.id)
+                                    )
+                                  }
+                                >
+                                  Skip
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
 

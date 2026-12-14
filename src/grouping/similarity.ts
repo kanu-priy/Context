@@ -73,6 +73,14 @@ const WORKFLOW_RULES: WorkflowClusterRule[] = [
   {
     label: 'career & recruiting',
     patterns: /\b(career|careers|intern|internship|job|jobs|apply|application|recruiter|resume|cv|greenhouse|lever|workday|ashby|naukri|internshala|wellfound|hiring|interview|shortlist|assessment)\b/i
+  },
+  {
+    label: 'inbox & correspondence',
+    patterns: /(mail\.google\.com|outlook\.live\.com|outlook\.office\.com|proton\.me|\bgmail\b|\binbox\b)/i
+  },
+  {
+    label: 'cloud & deployments',
+    patterns: /(vercel\.com|netlify\.com|railway\.app|cloudflare\.com|supabase\.com|console\.aws|console\.cloud\.google)/i
   }
 ];
 
@@ -81,7 +89,9 @@ const SPECIALIZED_WORKFLOWS = new Set([
   'coding practice & DSA',
   'design & docs authoring',
   'travel & trip planning',
-  'career & recruiting'
+  'career & recruiting',
+  'inbox & correspondence',
+  'cloud & deployments'
 ]);
 
 export function getTabSelectionKey(tab: Pick<LiveTab, 'windowId' | 'position' | 'url' | 'chromeTabId'>): string {
@@ -207,8 +217,8 @@ function scoreTabPair(
     score += 2.2;
   }
 
-  if (sharedWorkflows.some((w) => SPECIALIZED_WORKFLOWS.has(w)) && sameWindow) {
-    score += 2.6;
+  if (sharedWorkflows.some((w) => SPECIALIZED_WORKFLOWS.has(w))) {
+    score += 2.7;
   } else if (
     sharedWorkflows.length > 0 &&
     (sharedTokens.length >= 1 || sharedScope || openerLinked || sharedDevEntities.length > 0)
@@ -277,6 +287,9 @@ function buildSuggestedName(
   }
   if (workspaceMatch) {
     return workspaceMatch.name;
+  }
+  if (topWorkflow) {
+    return toTitleCase(topWorkflow);
   }
   const domains = Array.from(new Set(tabs.map((t) => t.domain)));
   return domains.length === 1 ? `${domains[0]} Session` : 'Related Tabs Group';
@@ -430,6 +443,7 @@ export function classifyLiveTabs(
     const byScope = new Map<string, number[]>();
     const byDevEntity = new Map<string, number[]>();
     const byNativeGroup = new Map<string, number[]>();
+    const byWorkflow = new Map<string, number[]>();
     const idxByChromeTabId = new Map<number, number>();
 
     eligibleReps.forEach((tab, idx) => {
@@ -458,6 +472,13 @@ export function classifyLiveTabs(
         list.push(idx);
         byNativeGroup.set(key, list);
       }
+      for (const wf of workflowCache[idx]) {
+        if (SPECIALIZED_WORKFLOWS.has(wf)) {
+          const list = byWorkflow.get(wf) ?? [];
+          list.push(idx);
+          byWorkflow.set(wf, list);
+        }
+      }
     });
 
     const addBucketPairs = (indices: number[]) => {
@@ -475,6 +496,14 @@ export function classifyLiveTabs(
     for (const bucket of byDevEntity.values()) addBucketPairs(bucket);
     for (const bucket of byScope.values()) addBucketPairs(bucket);
     for (const bucket of byNativeGroup.values()) addBucketPairs(bucket);
+    // Connect specialized cross-window workflow buckets cleanly in linear O(N) time
+    for (const bucket of byWorkflow.values()) {
+      for (let k = 0; k < bucket.length - 1; k++) {
+        const lo = Math.min(bucket[k], bucket[k + 1]);
+        const hi = Math.max(bucket[k], bucket[k + 1]);
+        candidatePairs.add(`${lo}-${hi}`);
+      }
+    }
 
     // Also include opener parent-child pairs
     eligibleReps.forEach((tab, idx) => {
