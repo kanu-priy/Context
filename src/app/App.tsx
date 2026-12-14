@@ -6,6 +6,7 @@ import { Sidebar } from './components/Sidebar';
 import { Toast } from './components/Toast';
 import { CommandPalette } from './components/CommandPalette';
 import { ResumeTaskModal } from './components/ResumeTaskModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { CurrentTabsPage } from './pages/CurrentTabsPage';
 import { WorkspacesPage } from './pages/WorkspacesPage';
@@ -205,9 +206,11 @@ const ContextShell: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <ContextAppProvider>
-      <ContextShell />
-    </ContextAppProvider>
+    <ErrorBoundary surfaceName="app">
+      <ContextAppProvider>
+        <ContextShell />
+      </ContextAppProvider>
+    </ErrorBoundary>
   );
 };
 

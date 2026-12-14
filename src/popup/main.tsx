@@ -4,9 +4,12 @@ import '../app/styles/tokens.css';
 import '../app/styles/global.css';
 import './popup.css';
 import { PopupApp } from './PopupApp';
+import { ErrorBoundary } from '../app/components/ErrorBoundary';
 
 ReactDOM.createRoot(document.getElementById('popup-root')!).render(
   <React.StrictMode>
-    <PopupApp />
+    <ErrorBoundary surfaceName="popup">
+      <PopupApp />
+    </ErrorBoundary>
   </React.StrictMode>
 );
