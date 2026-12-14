@@ -10,7 +10,7 @@ import {
   UiDensity
 } from '../types';
 import { useContextApp } from '../hooks/useContextApp';
-import { AiCapabilityStatus, detectAiCapabilities } from '../../ai/aiProvider';
+import { AiCapabilityStatus, detectAiCapabilities, runStructuredAiPrompt } from '../../ai/aiProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 const THEME_SHOWCASE: Array<{
@@ -81,6 +81,8 @@ export const SettingsPage: React.FC = () => {
   const [importError, setImportError] = useState<string | null>(null);
   const [domainInput, setDomainInput] = useState('');
   const [aiCap, setAiCap] = useState<AiCapabilityStatus | null>(null);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -96,12 +98,63 @@ export const SettingsPage: React.FC = () => {
   }, [store.settings.aiSettings]);
 
   const updateAiSettings = (patch: Partial<AiSettings>) => {
+    setAiTestResult(null);
     void updateSettings({
       aiSettings: {
         ...store.settings.aiSettings,
         ...patch
       }
     });
+  };
+
+  const handleTestAiConnection = async () => {
+    const ai = store.settings.aiSettings;
+    if (ai.provider === 'disabled') return;
+    setTestingAi(true);
+    setAiTestResult(null);
+    try {
+      // Request optional host permission in Chrome MV3 when connecting to local Ollama or BYO cloud APIs
+      if (typeof chrome !== 'undefined' && chrome.permissions?.request) {
+        let originPattern: string | null = null;
+        if (ai.provider === 'local_ollama') {
+          originPattern = (ai.ollamaEndpoint || 'http://localhost:11434').startsWith('http://127.0.0.1')
+            ? 'http://127.0.0.1/*'
+            : 'http://localhost/*';
+        } else if (ai.provider === 'byo_openai') {
+          originPattern = 'https://api.openai.com/*';
+        } else if (ai.provider === 'byo_gemini') {
+          originPattern = 'https://generativelanguage.googleapis.com/*';
+        }
+        if (originPattern) {
+          const granted = await chrome.permissions.request({ origins: [originPattern] }).catch(() => false);
+          if (!granted) {
+            setAiTestResult({
+              ok: false,
+              text: `Host permission for ${originPattern} was denied. Please allow access so Context can reach your selected provider.`
+            });
+            return;
+          }
+        }
+      }
+
+      const res = await runStructuredAiPrompt({
+        aiSettings: ai,
+        systemPrompt: 'Respond with valid JSON: {"status":"ok"}',
+        userPrompt: 'Return {"status":"ok"}',
+        timeoutMs: 8000
+      });
+      setAiTestResult({
+        ok: true,
+        text: `Connected successfully (${res.providerUsed.replace(/_/g, ' ')}). Ready for Re-entry Briefs & Unsorted AI clustering.`
+      });
+    } catch (err) {
+      setAiTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not reach AI provider.'
+      });
+    } finally {
+      setTestingAi(false);
+    }
   };
 
   const handleExport = () => {
@@ -338,6 +391,24 @@ export const SettingsPage: React.FC = () => {
                   I explicitly consent to sending sanitized workspace titles, notes, and token-stripped URLs to this provider when I click Generate or Draft with AI.
                 </span>
               </label>
+            </div>
+          )}
+
+          {store.settings.aiSettings.provider !== 'disabled' && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={testingAi}
+                onClick={() => void handleTestAiConnection()}
+              >
+                {testingAi ? 'Testing connection...' : 'Grant host access & test AI connection'}
+              </button>
+              {aiTestResult && (
+                <span style={{ fontSize: 12, color: aiTestResult.ok ? 'var(--accent)' : 'var(--danger-text)', fontWeight: 500 }}>
+                  {aiTestResult.text}
+                </span>
+              )}
             </div>
           )}
         </div>
