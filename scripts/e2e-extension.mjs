@@ -147,17 +147,26 @@ async function main() {
     const overflowCheck = await appPage.evaluate(() => {
       window.scrollTo(0, 300);
       const sidebar = document.querySelector('.sidebar');
+      const mainEl = document.querySelector('.main-content');
       const sidebarTop = sidebar ? sidebar.getBoundingClientRect().top : 0;
+      const mainPadLeft = mainEl ? parseFloat(getComputedStyle(mainEl).paddingLeft) : 0;
+      const mainPadTop = mainEl ? parseFloat(getComputedStyle(mainEl).paddingTop) : 0;
       window.scrollTo(0, 0);
       return {
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
-        sidebarTop
+        sidebarTop,
+        mainPadLeft,
+        mainPadTop
       };
     });
     assert(
       overflowCheck.scrollWidth <= overflowCheck.innerWidth,
       `Live Desk horizontal overflow detected: scrollWidth=${overflowCheck.scrollWidth} > innerWidth=${overflowCheck.innerWidth}`
+    );
+    assert(
+      overflowCheck.mainPadLeft >= 24 && overflowCheck.mainPadTop >= 20,
+      `Expected generous main-content padding (>=24px left, >=20px top), got left=${overflowCheck.mainPadLeft}, top=${overflowCheck.mainPadTop}`
     );
     assert(
       Math.abs(overflowCheck.sidebarTop) <= 1,

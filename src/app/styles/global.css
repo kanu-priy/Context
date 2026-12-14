@@ -439,7 +439,7 @@ a:focus-visible {
   min-width: 0;
   max-width: 100%;
   overflow-x: clip;
-  padding: var(--space-6) var(--space-7) 80px;
+  padding: var(--space-8) var(--space-10) 80px;
 }
 
 .page-container {
@@ -1957,9 +1957,9 @@ html[data-palette='greenhouse'] body {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 0 0 18px 0;
+  padding: 0 0 22px 0;
   border-bottom: 1px solid var(--border-subtle);
-  margin-bottom: 18px;
+  margin-bottom: 22px;
 }
 
 .group-title-cluster {
