@@ -544,7 +544,8 @@ export const CurrentTabsPage: React.FC = () => {
                       <span className="section-label" style={{ margin: 0 }}>
                         Unsorted ({grouping.unsortedTabs.length}) · Ambiguous or standalone tabs
                       </span>
-                      {grouping.unsortedTabs.length >= 2 && (
+                      {grouping.unsortedTabs.length >= 2 &&
+                        (unsortedSuggestions.length === 0 || store.settings.aiSettings.provider !== 'disabled') && (
                         <button
                           type="button"
                           className="btn btn-xs btn-primary"
@@ -568,13 +569,15 @@ export const CurrentTabsPage: React.FC = () => {
                             Auto-detected {unsortedSuggestions.length} additional group(s) across Unsorted tabs:
                           </span>
                           <div style={{ display: 'flex', gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-primary"
-                              onClick={() => void handleApplyAllUnsortedSuggestions()}
-                            >
-                              Apply All ({unsortedSuggestions.reduce((s, c) => s + c.tabs.length, 0)} tabs)
-                            </button>
+                            {unsortedSuggestions.length > 1 && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-primary"
+                                onClick={() => void handleApplyAllUnsortedSuggestions()}
+                              >
+                                Apply All ({unsortedSuggestions.reduce((s, c) => s + c.tabs.length, 0)} tabs)
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-xs"

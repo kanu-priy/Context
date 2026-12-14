@@ -223,6 +223,18 @@ const KNOWN_APP_TOPICS: Array<{ match: RegExp; name: string; reason: string }> =
   }
 ];
 
+const GENERIC_PORTAL_HOSTS = new Set([
+  'youtube.com',
+  'google.com',
+  'reddit.com',
+  'medium.com',
+  'msn.com',
+  'bing.com',
+  'x.com',
+  'twitter.com',
+  'wikipedia.org'
+]);
+
 export function buildDeterministicUnsortedClusters(tabs: LiveTab[]): UnsortedClusterSuggestion[] {
   const buckets = new Map<string, { reason: string; tabs: LiveTab[] }>();
   const leftoverByDomain = new Map<string, LiveTab[]>();
@@ -235,8 +247,8 @@ export function buildDeterministicUnsortedClusters(tabs: LiveTab[]): UnsortedClu
       entry.tabs.push(tab);
       buckets.set(appRule.name, entry);
     } else {
-      const dom = extractDomain(tab.url).replace(/^www\./, '');
-      if (dom) {
+      const dom = extractDomain(tab.url).replace(/^www\./, '').toLowerCase();
+      if (dom && !GENERIC_PORTAL_HOSTS.has(dom)) {
         const list = leftoverByDomain.get(dom) ?? [];
         list.push(tab);
         leftoverByDomain.set(dom, list);

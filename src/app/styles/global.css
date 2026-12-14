@@ -976,6 +976,8 @@ a:focus-visible {
   width: 18px;
   height: 18px;
   border-radius: 5px;
+  background: var(--bg-warm);
+  padding: 1px;
   flex-shrink: 0;
   object-fit: contain;
 }
