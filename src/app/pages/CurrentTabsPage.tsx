@@ -500,7 +500,7 @@ export const CurrentTabsPage: React.FC = () => {
             <div className={`desk-split ${inspectedGroup ? 'with-inspector' : ''}`}>
               <div style={{ minWidth: 0, maxWidth: '100%' }}>
                 {grouping.groups.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 24 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginBottom: 28 }}>
                     {grouping.groups.map((group) => (
                       <AutoGroupCard
                         key={group.id}

@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
   Check,
+  CheckSquare,
   Chrome,
   EyeOff,
   FolderPlus,
   Info,
   Lock,
   Merge,
+  MoreHorizontal,
   Pencil,
   Scissors,
   Unlock,
@@ -59,7 +61,26 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
 }) => {
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(group.name);
-  const [mergeTargetId, setMergeTargetId] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
 
   const handleSaveRename = async () => {
     if (!nameDraft.trim()) return;
@@ -110,12 +131,11 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                 </button>
               </div>
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <h3 className="suggestion-title" style={{ margin: 0 }}>{group.name}</h3>
+              <div className="group-title-cluster">
+                <h3 className="group-card-title">{group.name}</h3>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ padding: '2px 5px' }}
+                  className="btn btn-ghost btn-xs group-rename-trigger"
                   onClick={() => {
                     setNameDraft(group.name);
                     setRenaming(true);
@@ -126,9 +146,8 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                   <Pencil size={12} />
                 </button>
 
-                <span className="badge">{group.tabs.length} tabs</span>
-                <span className={`badge ${group.confidence === 'high' ? 'badge-done' : ''}`}>
-                  {group.confidence === 'high' ? 'High confidence' : 'Suggested'}
+                <span className="group-meta-line">
+                  {group.tabs.length} tabs · {group.confidence === 'high' ? 'High confidence' : 'Suggested'}
                 </span>
                 {group.locked && (
                   <span className="badge badge-warning" title="Locked against automatic regrouping">
@@ -141,120 +160,142 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
           </div>
 
           <div className="auto-group-actions">
-          {onInspect && (
-            <button
-              type="button"
-              className={`btn btn-xs ${isInspected ? 'btn-primary' : ''}`}
-              onClick={() => onInspect(group)}
-              title="Inspect why these tabs belong together"
-            >
-              <Info size={12} />
-              Inspect
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => void onToggleLock(group)}
-            title={group.locked ? 'Unlock group' : 'Lock group so automatic updates never rearrange it'}
-          >
-            {group.locked ? <Unlock size={12} /> : <Lock size={12} />}
-            {group.locked ? 'Unlock' : 'Lock'}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => void onSplitGroup(group)}
-            title="Move tabs back to Unsorted"
-          >
-            <Scissors size={12} />
-            Split
-          </button>
-
-          {onDismissGroup && !group.locked && (
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={() => void onDismissGroup(group)}
-              title="Dismiss this suggestion to Unsorted"
-            >
-              <EyeOff size={12} />
-              Dismiss
-            </button>
-          )}
-
-          {otherGroups.length > 0 && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <select
-                className="select"
-                style={{ padding: '4px 20px 4px 8px', fontSize: 11.5 }}
-                value={mergeTargetId}
-                aria-label={`Merge ${group.name} into another group`}
-                onChange={(e) => {
-                  const target = otherGroups.find((g) => g.id === e.target.value);
-                  setMergeTargetId('');
-                  if (target) void onMergeInto(group, target);
-                }}
+            {onInspect && (
+              <button
+                type="button"
+                className={`btn btn-xs ${isInspected ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => onInspect(group)}
+                title="Inspect signals and related workspaces"
               >
-                <option value="">Merge into...</option>
-                {otherGroups.map((og) => (
-                  <option key={og.id} value={og.id}>
-                    {og.name} ({og.tabs.length})
-                  </option>
-                ))}
-              </select>
+                <Info size={13} />
+                Inspect
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`btn btn-xs ${group.locked ? 'btn-warning' : 'btn-ghost'}`}
+              onClick={() => void onToggleLock(group)}
+              title={group.locked ? 'Unlock group' : 'Lock group so automatic updates never rearrange it'}
+              aria-label={group.locked ? `Unlock ${group.name}` : `Lock ${group.name}`}
+            >
+              {group.locked ? <Unlock size={13} /> : <Lock size={13} />}
+              {group.locked ? 'Locked' : 'Lock'}
+            </button>
+
+            <div className="group-menu-anchor" ref={menuRef}>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                onClick={() => setMenuOpen((o) => !o)}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                aria-label={`More actions for ${group.name}`}
+                title="More group actions"
+              >
+                <MoreHorizontal size={15} />
+              </button>
+
+              {menuOpen && (
+                <div className="group-overflow-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="group-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void onApplyToChrome(group);
+                    }}
+                  >
+                    <Chrome size={13} />
+                    <span>Group in Chrome</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="group-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSelectGroupTabs(group);
+                    }}
+                  >
+                    <CheckSquare size={13} />
+                    <span>Select group tabs</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="group-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void onSplitGroup(group);
+                    }}
+                  >
+                    <Scissors size={13} />
+                    <span>Split back to Unsorted</span>
+                  </button>
+                  {onDismissGroup && !group.locked && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="group-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void onDismissGroup(group);
+                      }}
+                    >
+                      <EyeOff size={13} />
+                      <span>Dismiss suggestion</span>
+                    </button>
+                  )}
+                  {otherGroups.length > 0 && (
+                    <>
+                      <div className="group-menu-divider" />
+                      <div className="group-menu-section-label">Merge into</div>
+                      {otherGroups.map((og) => (
+                        <button
+                          key={og.id}
+                          type="button"
+                          role="menuitem"
+                          className="group-menu-item"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void onMergeInto(group, og);
+                          }}
+                        >
+                          <Merge size={12} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {og.name} ({og.tabs.length})
+                          </span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
-          )}
 
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => void onApplyToChrome(group)}
-            title="Explicitly create a native Chrome Tab Group for these tabs"
-          >
-            <Chrome size={12} />
-            Group in Chrome
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => onSelectGroupTabs(group)}
-          >
-            Select
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-primary btn-xs"
-            onClick={() => onSaveGroup(group)}
-          >
-            <FolderPlus size={12} />
-            Save group
-            <ArrowRight size={11} className="btn-arrow" />
-          </button>
-        </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-xs"
+              onClick={() => onSaveGroup(group)}
+            >
+              <FolderPlus size={12} />
+              Save group
+              <ArrowRight size={11} className="btn-arrow" />
+            </button>
+          </div>
         </div>
 
         {!isInspected && (
-          <>
-            <p className="suggestion-reason">{group.reason}</p>
-
-            {group.signals.length > 0 && (
-              <div className="suggestion-signals" style={{ marginTop: 0 }}>
-                {group.signals.map((sig) => (
-                  <span key={sig} className="signal-tag">
-                    {sig}
-                  </span>
-                ))}
-              </div>
-            )}
-          </>
+          <p className="group-summary-line" title={group.reason}>
+            {group.reason}
+            {group.signals.length > 0 ? ` · ${group.signals.slice(0, 2).join(' · ')}` : ''}
+          </p>
         )}
       </div>
 
-      <div className="tab-list" style={{ marginTop: 12 }}>
+      <div className="group-tab-rows">
         {group.tabs.map((tab) => {
           const key = getTabSelectionKey(tab);
           return (
@@ -314,7 +355,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
 
       {otherGroups.length === 0 && (
         <div style={{ display: 'none' }}>
-          <Merge size={12} />
+          <span />
         </div>
       )}
     </motion.section>
