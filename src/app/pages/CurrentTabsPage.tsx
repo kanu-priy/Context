@@ -31,7 +31,7 @@ import { AutoGroupCard } from '../components/AutoGroupCard';
 import { SaveWorkspaceModal } from '../components/SaveWorkspaceModal';
 import { EmptyState } from '../components/EmptyState';
 
-type TabViewMode = 'groups' | 'windows';
+type TabViewMode = 'groups' | 'windows' | 'unsorted';
 
 export const CurrentTabsPage: React.FC = () => {
   const {
@@ -452,9 +452,14 @@ export const CurrentTabsPage: React.FC = () => {
         />
       ) : (
         <>
-          {/* View Mode Bar: Automatic Topic Groups vs By Window */}
+          {/* View Mode Bar: Topic Groups vs By Window vs Unsorted */}
           <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div className="popup-tabs" style={{ width: 'auto', display: 'inline-grid' }} role="tablist" aria-label="Tab grouping view">
+            <div
+              className="popup-tabs"
+              style={{ width: 'auto', display: 'inline-grid', gridTemplateColumns: 'repeat(3, auto)' }}
+              role="tablist"
+              aria-label="Tab grouping view"
+            >
               <button
                 type="button"
                 role="tab"
@@ -472,6 +477,15 @@ export const CurrentTabsPage: React.FC = () => {
                 onClick={() => setViewMode('windows')}
               >
                 By Window ({windowsMap.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'unsorted'}
+                className={`popup-tab-btn ${viewMode === 'unsorted' ? 'active' : ''}`}
+                onClick={() => setViewMode('unsorted')}
+              >
+                Unsorted ({grouping.unsortedTabs.length})
               </button>
             </div>
 
@@ -496,54 +510,124 @@ export const CurrentTabsPage: React.FC = () => {
             </div>
           </div>
 
-          {viewMode === 'groups' ? (
+          {viewMode === 'groups' || viewMode === 'unsorted' ? (
             <div className={`desk-split ${inspectedGroup ? 'with-inspector' : ''}`}>
               <div style={{ minWidth: 0, maxWidth: '100%' }}>
-                {grouping.groups.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginBottom: 28 }}>
-                    {grouping.groups.map((group) => (
-                      <AutoGroupCard
-                        key={group.id}
-                        group={group}
-                        otherGroups={grouping.groups.filter((g) => g.id !== group.id)}
-                        selectedTabKeys={selectedTabKeys}
-                        isInspected={inspectedGroup?.id === group.id}
-                        onInspect={(g) => {
-                          if (inspectedGroupId === g.id && !inspectorCollapsed) {
-                            setInspectorCollapsed(true);
-                          } else {
-                            setInspectedGroupId(g.id);
-                            setInspectorCollapsed(false);
-                          }
+                {viewMode === 'groups' && (
+                  <>
+                    {grouping.groups.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 20 }}>
+                        {grouping.groups.map((group, idx) => (
+                          <AutoGroupCard
+                            key={group.id}
+                            group={group}
+                            defaultExpanded={idx === 0}
+                            otherGroups={grouping.groups.filter((g) => g.id !== group.id)}
+                            selectedTabKeys={selectedTabKeys}
+                            isInspected={inspectedGroup?.id === group.id}
+                            onInspect={(g) => {
+                              if (inspectedGroupId === g.id && !inspectorCollapsed) {
+                                setInspectorCollapsed(true);
+                              } else {
+                                setInspectedGroupId(g.id);
+                                setInspectorCollapsed(false);
+                              }
+                            }}
+                            onToggleSelectTab={toggleTabSelection}
+                            onSelectGroupTabs={(g) => selectTabsByKeys(g.tabKeys)}
+                            onSaveGroup={handleSaveSingleGroup}
+                            onRenameGroup={renameAutoGroup}
+                            onToggleLock={toggleLockAutoGroup}
+                            onSplitGroup={splitAutoGroup}
+                            onDismissGroup={dismissAutoGroup}
+                            onMergeInto={mergeAutoGroups}
+                            onReassignTab={reassignTabToGroup}
+                            onExcludeTab={excludeTab}
+                            onExcludeDomain={excludeDomain}
+                            onApplyToChrome={applyGroupToChrome}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="banner" style={{ marginBottom: 20, display: 'grid', gap: 6 }}>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                          No automatic topic clusters detected right now
+                        </div>
+                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                          Open 2 or more related tabs across windows to cluster automatically, click <strong>Organize</strong> on Unsorted tabs below to inspect looser matches, or check individual tabs manually to save a Workspace.
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Compact Unsorted Summary Card when groups are present */}
+                    {grouping.groups.length > 0 && grouping.unsortedTabs.length > 0 && (
+                      <div className="unsorted-summary-card">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                          <span className="unsorted-icon-circle" aria-hidden="true">?</span>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: 14 }}>
+                              Unsorted Tabs ({grouping.unsortedTabs.length})
+                            </div>
+                            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                              Ambiguous or standalone tabs kept separate for clarity
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                          <div className="popup-favicon-row" style={{ margin: 0 }}>
+                            {grouping.unsortedTabs.slice(0, 4).map((t, idx) => (
+                              <span key={`${t.url}-${idx}`} className="popup-favicon-chip" style={{ width: 22, height: 22, fontSize: 10 }} title={t.title}>
+                                {t.faviconUrl ? (
+                                  <img src={t.faviconUrl} alt="" style={{ width: 13, height: 13 }} />
+                                ) : (
+                                  (extractDomain(t.url)[0] || '?').toUpperCase()
+                                )}
+                              </span>
+                            ))}
+                            {grouping.unsortedTabs.length > 4 && (
+                              <span className="popup-favicon-chip" style={{ width: 22, height: 22, fontSize: 10 }}>
+                                +{grouping.unsortedTabs.length - 4}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setViewMode('unsorted')}
+                          >
+                            View all
+                            <ArrowRight size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Calm summary bar matching real counts */}
+                    {grouping.groups.length > 0 && (
+                      <div
+                        className="banner"
+                        style={{
+                          marginTop: 14,
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          padding: '10px 16px'
                         }}
-                        onToggleSelectTab={toggleTabSelection}
-                        onSelectGroupTabs={(g) => selectTabsByKeys(g.tabKeys)}
-                        onSaveGroup={handleSaveSingleGroup}
-                        onRenameGroup={renameAutoGroup}
-                        onToggleLock={toggleLockAutoGroup}
-                        onSplitGroup={splitAutoGroup}
-                        onDismissGroup={dismissAutoGroup}
-                        onMergeInto={mergeAutoGroups}
-                        onReassignTab={reassignTabToGroup}
-                        onExcludeTab={excludeTab}
-                        onExcludeDomain={excludeDomain}
-                        onApplyToChrome={applyGroupToChrome}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="banner" style={{ marginBottom: 20, display: 'grid', gap: 6 }}>
-                    <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                      No automatic topic clusters detected right now
-                    </div>
-                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                      Open 2 or more related tabs across windows to cluster automatically, click <strong>Organize</strong> on Unsorted tabs below to inspect looser matches, or check individual tabs manually to save a Workspace.
-                    </div>
-                  </div>
+                      >
+                        <span style={{ fontSize: 12.5 }}>
+                          <strong>Context found {grouping.groups.length} related group{grouping.groups.length === 1 ? '' : 's'} across {activeWindowCount} window{activeWindowCount === 1 ? '' : 's'}.</strong>{' '}
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            Groups are built locally from matching project, domain, and task context.
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
 
-                {/* Unsorted Bucket */}
-                {grouping.unsortedTabs.length > 0 && (
+                {/* Full Unsorted Bucket (shown inside Unsorted tab OR inline when 0 groups detected) */}
+                {(viewMode === 'unsorted' || (viewMode === 'groups' && grouping.groups.length === 0)) && grouping.unsortedTabs.length > 0 && (
                   <section className="window-group" aria-label="Unsorted tabs">
                     <div className="window-header" style={{ flexWrap: 'wrap', gap: 8 }}>
                       <span className="section-label" style={{ margin: 0 }}>
@@ -696,6 +780,18 @@ export const CurrentTabsPage: React.FC = () => {
                       })}
                     </div>
                   </section>
+                )}
+
+                {viewMode === 'unsorted' && grouping.unsortedTabs.length === 0 && (
+                  <EmptyState
+                    title="No unsorted tabs"
+                    description="All active web tabs are organized into topic groups above."
+                    action={
+                      <button type="button" className="btn btn-sm" onClick={() => setViewMode('groups')}>
+                        View Topic Groups
+                      </button>
+                    }
+                  />
                 )}
               </div>
 

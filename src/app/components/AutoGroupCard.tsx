@@ -3,9 +3,13 @@ import { motion } from 'motion/react';
 import {
   ArrowRight,
   Check,
+  CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Chrome,
   EyeOff,
+  FolderKanban,
   FolderPlus,
   Info,
   Lock,
@@ -24,6 +28,7 @@ interface AutoGroupCardProps {
   group: AutoGroup;
   otherGroups: AutoGroup[];
   selectedTabKeys: Set<string>;
+  defaultExpanded?: boolean;
   isInspected?: boolean;
   onInspect?: (group: AutoGroup) => void;
   onToggleSelectTab: (key: string) => void;
@@ -44,6 +49,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
   group,
   otherGroups,
   selectedTabKeys,
+  defaultExpanded = true,
   isInspected = false,
   onInspect,
   onToggleSelectTab,
@@ -59,10 +65,12 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
   onExcludeDomain,
   onApplyToChrome
 }) => {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(group.name);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const leadFavicon = group.tabs.find((t) => t.faviconUrl)?.faviconUrl;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -94,12 +102,12 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-      className={`auto-group-card ${group.locked ? 'is-locked' : ''} ${isInspected ? 'inspected' : ''}`}
+      className={`auto-group-card ${group.locked ? 'is-locked' : ''} ${isInspected ? 'inspected' : ''} ${!expanded ? 'is-collapsed' : ''}`}
       aria-label={`Group: ${group.name}`}
     >
       <div className="auto-group-header">
         <div className="auto-group-top-bar">
-          <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
             {renaming ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: 420 }}>
                 <input
@@ -132,6 +140,23 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
               </div>
             ) : (
               <div className="group-title-cluster">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs group-expand-btn"
+                  onClick={() => setExpanded((v) => !v)}
+                  aria-expanded={expanded}
+                  aria-label={expanded ? `Collapse ${group.name} tabs` : `Expand ${group.name} tabs`}
+                  title={expanded ? 'Collapse tabs' : 'Expand tabs'}
+                >
+                  {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                </button>
+                <span className="group-lead-icon" aria-hidden="true">
+                  {leadFavicon ? (
+                    <img src={leadFavicon} alt="" style={{ width: 15, height: 15, borderRadius: 3 }} />
+                  ) : (
+                    <FolderKanban size={14} color="var(--accent)" />
+                  )}
+                </span>
                 <h3 className="group-card-title">{group.name}</h3>
                 <button
                   type="button"
@@ -146,20 +171,26 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                   <Pencil size={12} />
                 </button>
 
-                <span className="group-meta-line">
-                  {group.tabs.length} tabs ·{' '}
-                  {group.locked
-                    ? 'Locked'
-                    : group.isConfirmed || group.userModified
-                      ? 'Confirmed'
-                      : group.confidence === 'high'
-                        ? 'High confidence'
-                        : 'Suggested'}
-                </span>
-                {group.locked && (
+                <span className="badge">{group.tabs.length} tabs</span>
+
+                {group.locked ? (
                   <span className="badge badge-warning" title="Locked against automatic regrouping">
-                    <Lock size={10} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+                    <Lock size={10} style={{ marginRight: 3 }} />
                     Locked
+                  </span>
+                ) : group.isConfirmed || group.userModified ? (
+                  <span className="pill-status status-active">
+                    <CheckCircle2 size={11} />
+                    Confirmed
+                  </span>
+                ) : group.confidence === 'high' ? (
+                  <span className="pill-status status-active">
+                    <CheckCircle2 size={11} />
+                    High confidence
+                  </span>
+                ) : (
+                  <span className="pill-status status-paused">
+                    Suggested
                   </span>
                 )}
               </div>
@@ -302,6 +333,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
         )}
       </div>
 
+      {expanded && (
       <div className="group-tab-rows">
         {group.tabs.map((tab) => {
           const key = getTabSelectionKey(tab);
@@ -354,6 +386,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
           );
         })}
       </div>
+      )}
 
       {otherGroups.length === 0 && (
         <div style={{ display: 'none' }}>
