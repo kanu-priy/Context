@@ -318,8 +318,8 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
               onToggleSelect={() => onToggleSelectTab(key)}
               actionSlot={
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <span className="badge" title={`Browser Window ${tab.windowIndex}`}>
-                    W{tab.windowIndex}
+                  <span className="badge" title={`Open in Chrome Window ${tab.windowIndex}`}>
+                    Win {tab.windowIndex}
                   </span>
                   {tab.nativeGroupTitle && (
                     <span className="badge" title="Chrome native tab group">

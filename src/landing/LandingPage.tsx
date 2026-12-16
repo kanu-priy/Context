@@ -546,9 +546,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <div className="pillar-card">
             <span className="pillar-icon"><FolderKanban size={20} /></span>
-            <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>Park, Undo Park &amp; Drift Reassembly</h3>
+            <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>Park, Undo Park &amp; Catch New Related Tabs</h3>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              <strong>Park</strong> commits your workspace + checkpoint before closing only those saved tabs—with durable <strong>Undo Park</strong> recovery and live <strong>Fold Drift</strong> reassembly across windows.
+              <strong>Park</strong> saves your workspace + checkpoint before closing only those saved tabs—with durable <strong>Undo Park</strong> recovery and one-click <strong>Add related tabs</strong> across Chrome windows.
             </p>
           </div>
         </div>
@@ -567,7 +567,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Optional AI (Disabled by default)
             </h3>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              <li>Core grouping, Drift, Park, and Resume run 100% deterministically offline.</li>
+              <li>Core grouping, related-tab matching, Park, and Resume run 100% deterministically offline.</li>
               <li>Opt in per device using Chrome Built-in AI, self-hosted Ollama, or your own OpenAI/Gemini key.</li>
               <li>Evidence-backed Re-entry Briefs cite saved note &amp; checkpoint IDs and never overwrite your notes.</li>
             </ul>
@@ -672,9 +672,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="faq-card">
-            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>How do Drift Detection &amp; Reassembly work?</h3>
+            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>How does catching new related tabs work?</h3>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              As you keep working across multiple Chrome windows, Context detects live open tabs related to an existing saved workspace so you can Fold drifted tabs into it with one click.
+              As you keep browsing across different Chrome windows, Context spots open tabs related to a saved workspace so you can add them to that workspace in one click.
             </p>
           </div>
 

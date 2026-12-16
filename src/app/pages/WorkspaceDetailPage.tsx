@@ -374,14 +374,14 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
               style={{ marginBottom: 14, padding: '8px 12px', fontSize: 12.5, color: 'var(--text-secondary)' }}
             >
               <span>
-                <strong>Live Drift:</strong> No new untracked related tabs detected across open Chrome windows.
+                <strong>Up to date:</strong> No new related tabs open across your Chrome windows.
               </span>
             </div>
           )}
           {liveDrift.newRelatedTabs.length > 0 && (
             <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
               <span>
-                <strong>Live Drift Detected:</strong> {liveDrift.newRelatedTabs.length} new open tab(s) match this workspace across your Chrome windows.
+                <strong>New related tabs open:</strong> {liveDrift.newRelatedTabs.length} new open tab(s) match this workspace across your Chrome windows.
               </span>
               <button
                 type="button"
@@ -389,7 +389,7 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
                 onClick={() => void foldDriftedTabs(workspace.id)}
               >
                 <GitMerge size={13} />
-                Fold +{liveDrift.newRelatedTabs.length} drifted tabs
+                Add +{liveDrift.newRelatedTabs.length} related tab{liveDrift.newRelatedTabs.length === 1 ? '' : 's'}
               </button>
             </div>
           )}

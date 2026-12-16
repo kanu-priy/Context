@@ -660,7 +660,9 @@ export const CurrentTabsPage: React.FC = () => {
                                     + {match.targetGroupName}
                                   </button>
                                 )}
-                                <span className="badge">W{tab.windowIndex}</span>
+                                <span className="badge" title={`Open in Chrome Window ${tab.windowIndex}`}>
+                                  Win {tab.windowIndex}
+                                </span>
                                 <select
                                   className="select"
                                   style={{ padding: '3px 20px 3px 8px', fontSize: 11.5 }}

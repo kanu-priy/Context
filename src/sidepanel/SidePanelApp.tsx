@@ -167,7 +167,7 @@ export const SidePanelApp: React.FC = () => {
     );
     const saved = await saveStore(next);
     setStore(saved);
-    setStatusMsg(`Folded +${drift.newRelatedTabs.length} drifted tab(s) into ${ws.name}`);
+    setStatusMsg(`Added +${drift.newRelatedTabs.length} new related tab(s) to ${ws.name}`);
     setTimeout(() => setStatusMsg(null), 2600);
   };
 
@@ -496,12 +496,12 @@ const SidePanelBriefForm: React.FC<SidePanelBriefFormProps> = ({
           style={{ justifyContent: 'space-between', padding: '5px 8px', gap: 6, flexWrap: 'wrap' }}
         >
           <span>
-            Live Drift: {drift.openMatches.length} open
-            {drift.newRelatedTabs.length > 0 ? ` · +${drift.newRelatedTabs.length} new` : ''}
+            Open tabs: {drift.openMatches.length} matching
+            {drift.newRelatedTabs.length > 0 ? ` · +${drift.newRelatedTabs.length} new related` : ''}
           </span>
           {drift.newRelatedTabs.length > 0 && (
-            <button type="button" className="btn btn-xs" onClick={onFoldDrift}>
-              Fold +{drift.newRelatedTabs.length}
+            <button type="button" className="btn btn-xs" onClick={onFoldDrift} title="Add new matching tabs to this workspace">
+              Add +{drift.newRelatedTabs.length}
             </button>
           )}
         </div>

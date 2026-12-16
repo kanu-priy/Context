@@ -311,7 +311,7 @@ export const WorkspaceStudioView: React.FC<{ workspace: Workspace }> = ({ worksp
                       {t.title}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      W{t.windowIndex} · {extractDomain(t.url)}
+                      Window {t.windowIndex} · {extractDomain(t.url)}
                     </div>
                   </div>
                   <button

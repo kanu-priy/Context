@@ -277,7 +277,7 @@ export const WorkspacesPage: React.FC = () => {
                           <span className="pill-status status-active" title="Matching tabs currently open in your browser">
                             {drift.openMatches.length > 0 ? `${drift.openMatches.length} open now` : ''}
                             {drift.openMatches.length > 0 && drift.newRelatedTabs.length > 0 ? ' · ' : ''}
-                            {drift.newRelatedTabs.length > 0 ? `+${drift.newRelatedTabs.length} drifted` : ''}
+                            {drift.newRelatedTabs.length > 0 ? `+${drift.newRelatedTabs.length} new related` : ''}
                           </span>
                         )}
                         <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
@@ -320,10 +320,10 @@ export const WorkspacesPage: React.FC = () => {
                           type="button"
                           className="btn btn-xs"
                           onClick={() => void foldDriftedTabs(ws.id)}
-                          title={`Fold ${drift.newRelatedTabs.length} newly matched live tabs into this workspace`}
+                          title={`Add ${drift.newRelatedTabs.length} newly opened related tabs into this workspace`}
                         >
                           <GitMerge size={12} />
-                          Fold +{drift.newRelatedTabs.length}
+                          Add +{drift.newRelatedTabs.length} tab{drift.newRelatedTabs.length === 1 ? '' : 's'}
                         </button>
                       )}
                       <button

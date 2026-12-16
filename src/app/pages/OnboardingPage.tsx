@@ -88,9 +88,9 @@ export const OnboardingPage: React.FC = () => {
           <div className="step-item">
             <span className="step-num">3</span>
             <div>
-              <div style={{ fontWeight: 600, marginBottom: 2 }}>Reassemble drift &amp; resume safely</div>
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>Add new related tabs &amp; resume safely</div>
               <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                When new related tabs drift across windows, Context lets you fold them in or resume in a clean dedicated window with native Chrome Tab Groups—never clobbering unrelated tabs.
+                When you open new related tabs across Chrome windows, Context spots them so you can add them in one click or resume in a clean dedicated window with native Chrome Tab Groups—never clobbering unrelated tabs.
               </div>
             </div>
           </div>

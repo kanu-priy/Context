@@ -950,7 +950,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       const saved = await persistStore(nextStore);
       if (!saved) return 0;
-      showToast(`Folded ${drift.newRelatedTabs.length} drifted tab(s) into "${ws.name}"`);
+      showToast(`Added ${drift.newRelatedTabs.length} new related tab(s) to "${ws.name}"`);
       return drift.newRelatedTabs.length;
     },
     [liveTabs, persistStore, showToast, store]

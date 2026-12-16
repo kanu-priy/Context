@@ -280,7 +280,7 @@ async function main() {
       { winId: win2.id, url: `${base1}/linear/eng-412-followup` }
     );
     await appPage.waitForTimeout(600);
-    const foldBtn = appPage.getByRole('button', { name: /Fold \+\d+ drifted tab/i }).first();
+    const foldBtn = appPage.getByRole('button', { name: /Add \+\d+ related tab|Fold \+\d+ drifted tab/i }).first();
     if (await foldBtn.isVisible({ timeout: 4000 }).catch(() => false)) {
       await foldBtn.click();
       await appPage.waitForTimeout(300);
