@@ -261,6 +261,11 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const toastTimerRef = useRef<number | null>(null);
   const inventoryRef = useRef<LiveTabInventory>(new LiveTabInventory());
   const debounceCommitRef = useRef<number | null>(null);
+  const lastGroupingInputsRef = useRef<{
+    structKey: string;
+    workspaces: Workspace[];
+    corrections: GroupCorrections;
+  } | null>(null);
   const storeRef = useRef<ContextStore>(store);
 
   useEffect(() => {
@@ -581,8 +586,38 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, []);
 
-  const grouping = useMemo(() => {
-    return classifyLiveTabs(liveTabs, store.workspaces, store.groupCorrections);
+  const [grouping, setGrouping] = useState<GroupingResult>(() => ({
+    groups: [],
+    unsortedTabs: [],
+    restrictedTabs: [],
+    excludedTabs: [],
+    suggestedMatches: []
+  }));
+
+  useEffect(() => {
+    const structKey = liveTabs
+      .map(
+        (t) =>
+          `${t.chromeTabId ?? t.position}:${t.windowId}:${t.title}:${t.url}:${t.nativeGroupId ?? -1}:${t.isExcluded ? 1 : 0}`
+      )
+      .join('\n');
+    const prevInputs = lastGroupingInputsRef.current;
+    if (
+      prevInputs &&
+      prevInputs.structKey === structKey &&
+      prevInputs.workspaces === store.workspaces &&
+      prevInputs.corrections === store.groupCorrections
+    ) {
+      return;
+    }
+    lastGroupingInputsRef.current = {
+      structKey,
+      workspaces: store.workspaces,
+      corrections: store.groupCorrections
+    };
+    setGrouping((prev) =>
+      classifyLiveTabs(liveTabs, store.workspaces, store.groupCorrections, prev)
+    );
   }, [liveTabs, store.workspaces, store.groupCorrections]);
 
   const suggestions: TabGroupSuggestion[] = useMemo(() => {
@@ -677,7 +712,11 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const dismissAutoGroup = useCallback(
     async (group: AutoGroup) => {
       setCorrectionUndoStack((prev) => [store.groupCorrections, ...prev].slice(0, 12));
-      const nextCorrections = applyDismissGroupSignature(store.groupCorrections, group.signature);
+      const nextCorrections = applyDismissGroupSignature(
+        store.groupCorrections,
+        group.signature,
+        group.tabs
+      );
       await persistStore({ ...store, groupCorrections: nextCorrections });
       showToast(`Dismissed "${group.name}" suggestion to Unsorted`);
     },

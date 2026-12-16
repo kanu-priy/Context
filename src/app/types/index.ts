@@ -175,6 +175,8 @@ export interface GroupCorrections {
   excludedTabUrls?: string[];
   /** Group signatures dismissed by the user (route into Unsorted unless locked/reassigned) */
   dismissedSignatures?: string[];
+  /** Canonical URL member fingerprints of dismissed groups to prevent immediate reappearance */
+  dismissedTabSets?: string[][];
 }
 
 export type RecoveryRecordType =
@@ -419,6 +421,8 @@ export interface LiveTab {
   isRestricted: boolean;
   restrictedReason?: string;
   isExcluded?: boolean;
+  firstSeenAt?: number;
+  lastActivatedAt?: number;
   lastUpdatedAt?: number;
 }
 
@@ -429,10 +433,22 @@ export interface AutoGroup {
   reason: string;
   signals: string[];
   confidence: GroupConfidence;
+  cohesion?: number;
   locked: boolean;
   userModified: boolean;
+  isConfirmed?: boolean;
   tabKeys: string[];
   tabs: LiveTab[];
+  score: number;
+}
+
+export interface UnsortedMatchSuggestion {
+  tabKey: string;
+  tabUrl: string;
+  tabTitle: string;
+  targetGroupId: string;
+  targetGroupName: string;
+  reason: string;
   score: number;
 }
 
@@ -441,6 +457,7 @@ export interface GroupingResult {
   unsortedTabs: LiveTab[];
   restrictedTabs: LiveTab[];
   excludedTabs: LiveTab[];
+  suggestedMatches?: UnsortedMatchSuggestion[];
 }
 
 export interface TabGroupSuggestion {

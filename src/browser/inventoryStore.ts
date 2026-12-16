@@ -46,7 +46,12 @@ export class LiveTabInventory {
         this.windowOrder.set(tab.windowId, tab.windowIndex);
       }
       if (typeof tab.chromeTabId === 'number') {
-        this.byTabId.set(tab.chromeTabId, tab);
+        const prev = this.byTabId.get(tab.chromeTabId);
+        this.byTabId.set(tab.chromeTabId, {
+          ...tab,
+          firstSeenAt: prev?.firstSeenAt ?? tab.firstSeenAt ?? Date.now(),
+          lastActivatedAt: tab.lastActivatedAt ?? prev?.lastActivatedAt
+        });
       }
     }
     return this.getSnapshot();
@@ -103,7 +108,13 @@ export class LiveTabInventory {
       return null;
     }
 
-    this.byTabId.set(chromeTab.id, mapped);
+    this.byTabId.set(chromeTab.id, {
+      ...mapped,
+      firstSeenAt: existing?.firstSeenAt ?? mapped.firstSeenAt ?? Date.now(),
+      lastActivatedAt: mapped.active
+        ? Date.now()
+        : existing?.lastActivatedAt ?? mapped.lastActivatedAt
+    });
     return this.getSnapshot();
   }
 
@@ -116,11 +127,16 @@ export class LiveTabInventory {
 
   applyActivated(tabId: number, windowId: number): LiveTab[] | null {
     let changed = false;
+    const now = Date.now();
     for (const [id, tab] of this.byTabId.entries()) {
       if (tab.windowId !== windowId) continue;
       const shouldBeActive = id === tabId;
       if (tab.active !== shouldBeActive) {
-        this.byTabId.set(id, { ...tab, active: shouldBeActive });
+        this.byTabId.set(id, {
+          ...tab,
+          active: shouldBeActive,
+          lastActivatedAt: shouldBeActive ? now : tab.lastActivatedAt
+        });
         changed = true;
       }
     }

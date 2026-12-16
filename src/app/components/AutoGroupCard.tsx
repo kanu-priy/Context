@@ -147,7 +147,14 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                 </button>
 
                 <span className="group-meta-line">
-                  {group.tabs.length} tabs · {group.confidence === 'high' ? 'High confidence' : 'Suggested'}
+                  {group.tabs.length} tabs ·{' '}
+                  {group.locked
+                    ? 'Locked'
+                    : group.isConfirmed || group.userModified
+                      ? 'Confirmed'
+                      : group.confidence === 'high'
+                        ? 'High confidence'
+                        : 'Suggested'}
                 </span>
                 {group.locked && (
                   <span className="badge badge-warning" title="Locked against automatic regrouping">

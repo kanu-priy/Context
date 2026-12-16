@@ -5,94 +5,20 @@ import {
   GroupingResult,
   LiveTab,
   TabGroupSuggestion,
+  UnsortedMatchSuggestion,
   Workspace
 } from '../app/types';
-import { extractDevEntityKeys } from '../workspace/driftDetector';
 import { createId } from '../utils/id';
 import { normalizeUrlForComparison } from '../utils/url';
+import {
+  extractTabFeatures,
+  isSpecializedSupportingWorkflow,
+  TabFeatures
+} from './identifiers';
 
 export const UNSORTED_SENTINEL = '__UNSORTED__';
-
-const STOP_WORDS = new Set([
-  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'how', 'in',
-  'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'with',
-  'you', 'your', 'page', 'home', 'welcome', 'login', 'sign', 'app', 'web',
-  'new', 'tab', 'untitled', 'www', 'com', 'org', 'net', 'io', 'co', 'html',
-  'http', 'https', 'docs', 'google', 'document', 'pdf', 'example', 'view',
-  'index', 'overview', 'dashboard', 'portal', 'default', 'search',
-  'watch', 'blob', 'main', 'master', 'tree', 'issues', 'pull', 'status',
-  'github', 'youtube', 'reddit', 'linkedin', 'medium', 'notion', 'spotify',
-  'articles', 'guide', 'notes', 'summary', 'checklist', 'today', 'local',
-  'developer', 'developers', 'blog', 'support', 'help', 'wiki', 'learn', 'reference'
-]);
-
-const GENERIC_PORTAL_DOMAINS = new Set([
-  'google.com',
-  'docs.google.com',
-  'drive.google.com',
-  'youtube.com',
-  'linkedin.com',
-  'github.com',
-  'notion.so',
-  'reddit.com',
-  'medium.com',
-  'x.com',
-  'twitter.com'
-]);
-
-interface WorkflowClusterRule {
-  label: string;
-  patterns: RegExp;
-}
-
-const WORKFLOW_RULES: WorkflowClusterRule[] = [
-  {
-    label: 'technical docs & debugging',
-    patterns: /\b(docs|documentation|api|rfc|spec|issue|pull|commit|debug|error|exception|stack|lifecycle|oauth|pkce|token|mv3|worker|css|animations|npm|pypi|vercel|netlify|railway|cloudflare|docker|kubernetes|supabase)\b/i
-  },
-  {
-    label: 'AI assistants & prompting',
-    patterns: /\b(chatgpt|claude|gemini|perplexity|poe|openai|anthropic|deepseek|copilot|hugging\s*face|prompt)\b/i
-  },
-  {
-    label: 'coding practice & DSA',
-    patterns: /\b(leetcode|hackerrank|codeforces|codechef|atcoder|neetcode|geeksforgeeks|algorithm|problemset)\b/i
-  },
-  {
-    label: 'design & docs authoring',
-    patterns: /\b(figma|canva|miro|excalidraw|notion|overleaf|wireframe|mockup|prototype|slides|sheets|docs\.google\.com)\b/i
-  },
-  {
-    label: 'travel & trip planning',
-    patterns: /\b(flight|hotel|itinerary|booking|reservation|airbnb|trip|rail|pass|station|locker|luggage|map|kyoto)\b/i
-  },
-  {
-    label: 'academic / research reading',
-    patterns: /\b(arxiv|scholar|paper|study|research|journal|abstract|citation|dataset|report)\b/i
-  },
-  {
-    label: 'career & recruiting',
-    patterns: /\b(career|careers|intern|internship|job|jobs|apply|application|recruiter|resume|cv|greenhouse|lever|workday|ashby|naukri|internshala|wellfound|hiring|interview|shortlist|assessment)\b/i
-  },
-  {
-    label: 'inbox & correspondence',
-    patterns: /(mail\.google\.com|outlook\.live\.com|outlook\.office\.com|proton\.me|\bgmail\b|\binbox\b)/i
-  },
-  {
-    label: 'cloud & deployments',
-    patterns: /(vercel\.com|netlify\.com|railway\.app|cloudflare\.com|supabase\.com|console\.aws|console\.cloud\.google)/i
-  }
-];
-
-const SPECIALIZED_WORKFLOWS = new Set([
-  'AI assistants & prompting',
-  'coding practice & DSA',
-  'design & docs authoring',
-  'travel & trip planning',
-  'career & recruiting',
-  'inbox & correspondence',
-  'cloud & deployments'
-]);
+const PAIR_THRESHOLD = 2.65;
+const HYSTERESIS_SWITCH_MARGIN = 1.2;
 
 export function getTabSelectionKey(tab: Pick<LiveTab, 'windowId' | 'position' | 'url' | 'chromeTabId'>): string {
   return typeof tab.chromeTabId === 'number'
@@ -100,92 +26,126 @@ export function getTabSelectionKey(tab: Pick<LiveTab, 'windowId' | 'position' | 
     : `${tab.windowId}:${tab.position}:${tab.url}`;
 }
 
-function tokenizeTabSubject(tab: LiveTab): Set<string> {
-  let pathText: string;
-  let hostTokens = '';
-  try {
-    const parsed = new URL(tab.url);
-    const domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
-    pathText = decodeURIComponent(parsed.pathname);
-    if (!GENERIC_PORTAL_DOMAINS.has(domain)) {
-      hostTokens = domain
-        .split('.')
-        .slice(0, -1)
-        .join(' ');
-    }
-  } catch {
-    pathText = tab.url;
-  }
-
-  const combined = `${tab.title} ${pathText} ${hostTokens}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ');
-
-  const tokens = new Set<string>();
-  for (const word of combined.split(/\s+/)) {
-    if (word.length < 3) continue;
-    if (/^\d+$/.test(word)) continue;
-    if (STOP_WORDS.has(word)) continue;
-    tokens.add(word);
-  }
-  return tokens;
+function toTitleCase(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-function extractDomainScopeKey(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    const domain = parsed.hostname.replace(/^www\./i, '').toLowerCase();
-    const segs = parsed.pathname.split('/').filter(Boolean);
-    if (GENERIC_PORTAL_DOMAINS.has(domain)) {
-      if (segs.length >= 2) {
-        return `${domain}/${segs[0].toLowerCase()}/${segs[1].toLowerCase()}`;
+interface WorkspaceMatchIndex {
+  byWorkspaceId: Map<string, { name: string; entities: Set<string>; titleTokens: Set<string> }>;
+}
+
+function buildWorkspaceMatchIndex(workspaces: Workspace[]): WorkspaceMatchIndex {
+  const byWorkspaceId = new Map<string, { name: string; entities: Set<string>; titleTokens: Set<string> }>();
+  for (const ws of workspaces) {
+    if (ws.deletedAt || ws.status === 'archived') continue;
+    const entities = new Set<string>();
+    const titleTokens = new Set<string>();
+    for (const w of `${ws.name} ${ws.contextNote}`.toLowerCase().split(/[^a-z0-9]+/)) {
+      if (w.length >= 4) titleTokens.add(w);
+    }
+    for (const st of ws.tabs) {
+      const f = extractTabFeatures({
+        windowId: 0,
+        windowIndex: 0,
+        isFocusedWindow: false,
+        title: st.title,
+        url: st.url,
+        domain: '',
+        position: st.position,
+        pinned: st.pinned,
+        active: false,
+        isDuplicate: false,
+        duplicateOfCount: 1,
+        isInternal: false,
+        isRestricted: false
+      });
+      for (const ek of f.identifierKeys) {
+        entities.add(ek);
       }
-      return null;
     }
-    if (segs.length >= 1) {
-      return `${domain}/${segs[0].toLowerCase()}`;
-    }
-    return domain;
-  } catch {
-    return null;
+    byWorkspaceId.set(ws.id, { name: ws.name, entities, titleTokens });
   }
+  return { byWorkspaceId };
 }
 
-function detectWorkflowLabels(tab: LiveTab): string[] {
-  const haystack = `${tab.title} ${tab.url}`;
-  return WORKFLOW_RULES.filter((r) => r.patterns.test(haystack)).map((r) => r.label);
+function findMatchingWorkspaces(
+  features: TabFeatures,
+  wsIndex: WorkspaceMatchIndex
+): string[] {
+  const matches: string[] = [];
+  for (const [wsId, info] of wsIndex.byWorkspaceId.entries()) {
+    let entityHits = 0;
+    for (const ek of features.identifierKeys) {
+      if (info.entities.has(ek)) entityHits++;
+    }
+    let tokenHits = 0;
+    for (const tok of features.tokens) {
+      if (info.titleTokens.has(tok)) tokenHits++;
+    }
+    if (entityHits >= 1 || tokenHits >= 2) {
+      matches.push(wsId);
+    }
+  }
+  return matches;
 }
 
-interface PairAffinity {
+export interface PairAffinity {
   score: number;
+  hasConflict: boolean;
+  conflictReason?: string;
   sharedTokens: string[];
   sharedWorkflows: string[];
-  sharedDevEntities: string[];
+  sharedIdentifiers: string[];
+  sharedStrongIdentifier: boolean;
   sharedScope: boolean;
+  sharedDomainFamily: boolean;
   openerLinked: boolean;
   nativeGroupLinked: boolean;
+  sharedWorkspaceLink: boolean;
+  temporalSupported: boolean;
+  adjacencySupported: boolean;
+  signalCategories: number;
 }
 
 function scoreTabPair(
   a: LiveTab,
   b: LiveTab,
-  tokensA: Set<string>,
-  tokensB: Set<string>,
-  workflowsA: string[],
-  workflowsB: string[],
-  entitiesA: string[],
-  entitiesB: string[],
-  scopeA: string | null,
-  scopeB: string | null
+  fa: TabFeatures,
+  fb: TabFeatures,
+  wsA: string[],
+  wsB: string[]
 ): PairAffinity {
   const sharedTokens: string[] = [];
-  for (const t of tokensA) {
-    if (tokensB.has(t)) sharedTokens.push(t);
+  for (const t of fa.tokens) {
+    if (fb.tokens.has(t)) sharedTokens.push(t);
   }
 
-  const sharedWorkflows = workflowsA.filter((w) => workflowsB.includes(w));
-  const sharedDevEntities = entitiesA.filter((e) => entitiesB.includes(e));
-  const sharedScope = Boolean(scopeA && scopeB && scopeA === scopeB);
+  const sharedWorkflows = fa.workflows.filter((w) => fb.workflows.includes(w));
+  const sharedIdentifiers = fa.identifiers
+    .filter((id) => fb.identifierKeys.has(id.key))
+    .map((id) => id.label);
+
+  const sharedTicket = fa.identifiers.some(
+    (id) => id.kind === 'ticket' && fb.identifierKeys.has(id.key)
+  );
+  const sharedGithubItem = fa.identifiers.some(
+    (id) => id.kind === 'github_item' && fb.identifierKeys.has(id.key)
+  );
+  const sharedRepo = fa.identifiers.some(
+    (id) => id.kind === 'github_repo' && fb.identifierKeys.has(id.key)
+  );
+  const sharedDocOrDesign = fa.identifiers.some(
+    (id) =>
+      (id.kind === 'gdoc' || id.kind === 'figma' || id.kind === 'notion') &&
+      fb.identifierKeys.has(id.key)
+  );
+  const sharedDocProject = fa.identifiers.some(
+    (id) => id.kind === 'doc_project' && fb.identifierKeys.has(id.key)
+  );
+  const sharedLocalhost = fa.identifiers.some(
+    (id) => id.kind === 'localhost' && fb.identifierKeys.has(id.key)
+  );
+
   const sameWindow = a.windowId === b.windowId;
   const adjacent = sameWindow && Math.abs(a.position - b.position) <= 2;
 
@@ -201,66 +161,256 @@ function scoreTabPair(
     sameWindow
   );
 
-  let score = 0;
+  const sharedScope = Boolean(fa.pathScope && fb.pathScope && fa.pathScope === fb.pathScope);
+  const sharedDomainFamily = Boolean(
+    !fa.isGenericPortal &&
+    !fb.isGenericPortal &&
+    fa.registrableDomain &&
+    fa.registrableDomain !== 'localhost' &&
+    fa.registrableDomain !== '127.0.0.1' &&
+    fa.registrableDomain === fb.registrableDomain
+  );
 
-  if (sharedDevEntities.length > 0) {
-    score += 3.4;
+  const sharedWorkspaceLink = wsA.some((id) => wsB.includes(id));
+
+  // Conflict detection: separate distinct projects/docs living on the same generic portal
+  let hasConflict = false;
+  let conflictReason: string | undefined;
+
+  const reposA = fa.identifiers.filter((i) => i.conflictScope === 'repo').map((i) => i.key);
+  const reposB = fb.identifiers.filter((i) => i.conflictScope === 'repo').map((i) => i.key);
+  if (
+    reposA.length > 0 &&
+    reposB.length > 0 &&
+    !reposA.some((r) => reposB.includes(r)) &&
+    !sharedTicket &&
+    !openerLinked &&
+    !nativeGroupLinked
+  ) {
+    hasConflict = true;
+    conflictReason = 'Different source repositories';
   }
 
-  if (sharedTokens.length >= 2) {
-    score += 3.5 + Math.min(2.5, (sharedTokens.length - 2) * 0.8);
+  const scopedDocsA = fa.identifiers.filter(
+    (i) =>
+      i.conflictScope === 'gdoc' ||
+      i.conflictScope === 'figma' ||
+      i.conflictScope === 'notion' ||
+      i.conflictScope === 'ai_chat'
+  );
+  const scopedDocsB = fb.identifiers.filter(
+    (i) =>
+      i.conflictScope === 'gdoc' ||
+      i.conflictScope === 'figma' ||
+      i.conflictScope === 'notion' ||
+      i.conflictScope === 'ai_chat'
+  );
+  if (
+    !hasConflict &&
+    scopedDocsA.length > 0 &&
+    scopedDocsB.length > 0 &&
+    !scopedDocsA.some((da) => scopedDocsB.some((db) => da.key === db.key)) &&
+    !sharedTicket &&
+    !openerLinked &&
+    !nativeGroupLinked &&
+    sharedTokens.length < 2
+  ) {
+    hasConflict = true;
+    conflictReason = 'Distinct documents, designs, or conversation threads';
+  }
+
+  const docProjA = fa.identifiers.filter((i) => i.kind === 'doc_project').map((i) => i.key);
+  const docProjB = fb.identifiers.filter((i) => i.kind === 'doc_project').map((i) => i.key);
+  if (
+    !hasConflict &&
+    docProjA.length > 0 &&
+    docProjB.length > 0 &&
+    !docProjA.some((d) => docProjB.includes(d)) &&
+    !sharedTicket &&
+    !openerLinked &&
+    sharedTokens.length < 2
+  ) {
+    hasConflict = true;
+    conflictReason = 'Distinct documentation projects';
+  }
+
+  if (!hasConflict && fa.isSearchEngine && fb.isSearchEngine && sharedTokens.length < 2) {
+    hasConflict = true;
+    conflictReason = 'Unrelated web searches';
+  }
+
+  if (hasConflict) {
+    return {
+      score: -4.0,
+      hasConflict: true,
+      conflictReason,
+      sharedTokens,
+      sharedWorkflows,
+      sharedIdentifiers,
+      sharedStrongIdentifier: false,
+      sharedScope: false,
+      sharedDomainFamily: false,
+      openerLinked,
+      nativeGroupLinked,
+      sharedWorkspaceLink,
+      temporalSupported: false,
+      adjacencySupported: false,
+      signalCategories: 0
+    };
+  }
+
+  // Independent weighted signal summation
+  let score = 0;
+  let signalCategories = 0;
+
+  const sharedStrongIdentifier = Boolean(
+    sharedTicket || sharedGithubItem || sharedRepo || sharedDocOrDesign || sharedDocProject
+  );
+
+  if (sharedTicket) {
+    score += 5.2;
+    signalCategories++;
+  } else if (sharedGithubItem) {
+    score += 5.0;
+    signalCategories++;
+  } else if (sharedRepo) {
+    score += 4.0;
+    signalCategories++;
+  } else if (sharedDocOrDesign) {
+    score += 4.8;
+    signalCategories++;
+  } else if (sharedDocProject) {
+    score += 3.0;
+    signalCategories++;
+  } else if (sharedLocalhost) {
+    score += sharedTokens.length >= 1 ? 3.5 : 1.6;
+    if (sharedTokens.length >= 1) signalCategories++;
+  }
+
+  // Cross-domain local dev <-> PR / ticket / Figma / docs link via matching project token
+  const aLocalOrPreview = fa.identifiers.some((i) => i.kind === 'localhost' || i.kind === 'preview');
+  const bLocalOrPreview = fb.identifiers.some((i) => i.kind === 'localhost' || i.kind === 'preview');
+  const aDevArtifact = fa.identifiers.some(
+    (i) => i.kind === 'github_repo' || i.kind === 'ticket' || i.kind === 'figma' || i.kind === 'doc_project'
+  );
+  const bDevArtifact = fb.identifiers.some(
+    (i) => i.kind === 'github_repo' || i.kind === 'ticket' || i.kind === 'figma' || i.kind === 'doc_project'
+  );
+  if (((aLocalOrPreview && bDevArtifact) || (bLocalOrPreview && aDevArtifact)) && sharedTokens.length >= 1) {
+    score += 1.8;
+    signalCategories++;
+  }
+
+  // Title & path meaningful keyword overlap
+  if (sharedTokens.length >= 3) {
+    score += 4.6 + Math.min(1.6, (sharedTokens.length - 3) * 0.5);
+    signalCategories++;
+  } else if (sharedTokens.length === 2) {
+    score += 3.5;
+    signalCategories++;
   } else if (sharedTokens.length === 1) {
-    score += 1.5;
+    score += 1.3;
   }
 
   if (sharedScope) {
     score += 2.2;
+    signalCategories++;
+  } else if (sharedDomainFamily) {
+    score += 1.7;
+    if (sharedTokens.length >= 1) signalCategories++;
   }
 
-  if (sharedWorkflows.some((w) => SPECIALIZED_WORKFLOWS.has(w))) {
-    score += 2.7;
-  } else if (
-    sharedWorkflows.length > 0 &&
-    (sharedTokens.length >= 1 || sharedScope || openerLinked || sharedDevEntities.length > 0)
-  ) {
-    score += 1.5;
-  }
+  const hasSemanticSupport =
+    sharedStrongIdentifier ||
+    sharedTokens.length >= 1 ||
+    sharedScope ||
+    sharedDomainFamily ||
+    nativeGroupLinked ||
+    sharedWorkspaceLink;
 
-  if (openerLinked && (sharedTokens.length >= 1 || sharedScope || sharedWorkflows.length > 0 || sharedDevEntities.length > 0)) {
-    score += 1.6;
+  if (openerLinked && hasSemanticSupport) {
+    score += 1.9;
+    signalCategories++;
   }
 
   if (nativeGroupLinked) {
-    score += 2.8;
+    score += 4.0;
+    signalCategories++;
   }
 
-  if (adjacent && (sharedTokens.length >= 1 || sharedScope || openerLinked || sharedDevEntities.length > 0)) {
+  if (sharedWorkspaceLink) {
+    score += 1.4;
+    signalCategories++;
+  }
+
+  // Workflow match acts strictly as weak supporting evidence (never standalone >= threshold)
+  if (sharedWorkflows.some(isSpecializedSupportingWorkflow) && (sharedTokens.length >= 1 || sharedStrongIdentifier || openerLinked)) {
+    score += 0.9;
+  } else if (sharedWorkflows.length > 0 && sharedTokens.length >= 1) {
     score += 0.6;
+  }
+
+  // Adjacency & Temporal proximity act strictly as weak corroboration
+  let adjacencySupported = false;
+  if (adjacent && hasSemanticSupport) {
+    score += 0.4;
+    adjacencySupported = true;
+  }
+
+  let temporalSupported = false;
+  if (hasSemanticSupport) {
+    const openedClose =
+      typeof a.firstSeenAt === 'number' &&
+      typeof b.firstSeenAt === 'number' &&
+      Math.abs(a.firstSeenAt - b.firstSeenAt) <= 180_000;
+    const activatedClose =
+      typeof a.lastActivatedAt === 'number' &&
+      typeof b.lastActivatedAt === 'number' &&
+      Math.abs(a.lastActivatedAt - b.lastActivatedAt) <= 120_000;
+    if (openedClose || activatedClose) {
+      score += 0.5;
+      temporalSupported = true;
+    }
   }
 
   return {
     score,
+    hasConflict: false,
     sharedTokens,
     sharedWorkflows,
-    sharedDevEntities,
+    sharedIdentifiers,
+    sharedStrongIdentifier,
     sharedScope,
+    sharedDomainFamily,
     openerLinked,
-    nativeGroupLinked
+    nativeGroupLinked,
+    sharedWorkspaceLink,
+    temporalSupported,
+    adjacencySupported,
+    signalCategories
   };
-}
-
-function toTitleCase(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 function buildSuggestedName(
   tabs: LiveTab[],
   topTokens: string[],
+  topIdentifiers: string[],
   topWorkflow: string | undefined,
   existingWorkspaces: Workspace[]
 ): string {
   const nativeTitle = tabs.find((t) => t.nativeGroupTitle)?.nativeGroupTitle?.trim();
   if (nativeTitle) return nativeTitle;
+
+  const ticketId = topIdentifiers.find((id) => id.startsWith('Issue '));
+  const repoId = topIdentifiers.find((id) => id.startsWith('Repository '));
+  if (ticketId) {
+    const suffix = topTokens.filter((tok) => !ticketId.toLowerCase().includes(tok)).slice(0, 2).map(toTitleCase).join(' ');
+    return suffix ? `${ticketId.replace(/^Issue /, '')} · ${suffix}` : ticketId.replace(/^Issue /, '');
+  }
+  if (repoId && topTokens.length > 0) {
+    const repoShort = repoId.replace(/^Repository /, '').split('/')[1] || repoId;
+    return `${toTitleCase(repoShort)} · ${toTitleCase(topTokens[0])}`;
+  }
 
   const workspaceMatch = existingWorkspaces.find((ws) => {
     const wsWords = new Set(ws.name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3));
@@ -288,6 +438,9 @@ function buildSuggestedName(
   if (workspaceMatch) {
     return workspaceMatch.name;
   }
+  if (repoId) {
+    return repoId.replace(/^Repository /, '');
+  }
   if (topWorkflow) {
     return toTitleCase(topWorkflow);
   }
@@ -295,7 +448,11 @@ function buildSuggestedName(
   return domains.length === 1 ? `${domains[0]} Session` : 'Related Tabs Group';
 }
 
-function computeSignature(tabs: LiveTab[], topTokens: string[]): string {
+function computeSignature(tabs: LiveTab[], topTokens: string[], topIdentifiers: string[]): string {
+  const sortedIds = [...topIdentifiers].sort();
+  if (sortedIds.length > 0) {
+    return `ent:${sortedIds[0].toLowerCase().replace(/[^a-z0-9#/-]+/g, '_')}`;
+  }
   if (topTokens.length > 0) {
     return `tok:${[...topTokens].sort().join('|')}`;
   }
@@ -303,14 +460,26 @@ function computeSignature(tabs: LiveTab[], topTokens: string[]): string {
   return `dom:${domains.join('|')}`;
 }
 
+function overlapFraction(urlsA: string[], urlsB: string[]): number {
+  const setA = new Set(urlsA);
+  const setB = new Set(urlsB);
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let inter = 0;
+  for (const u of setA) {
+    if (setB.has(u)) inter++;
+  }
+  const unionSize = setA.size + setB.size - inter;
+  return unionSize > 0 ? inter / unionSize : 0;
+}
+
 /**
- * Full confidence-aware classification of live browser tabs into:
- * - Automatic / User-corrected / Locked topic groups (`AutoGroup[]`)
- * - Ambiguous or single unrelated tabs (`unsortedTabs`)
+ * Full confidence-aware, relationship-aware classification of live browser tabs into:
+ * - User-locked / user-assigned / automatically clustered topic groups (`AutoGroup[]`)
+ * - Ambiguous, auth, incomplete-metadata, or standalone tabs (`unsortedTabs`) + helpful possible matches (`suggestedMatches`)
  * - Restricted internal pages (`restrictedTabs`)
- * - User-excluded domains (`excludedTabs`)
+ * - User-excluded tabs/domains (`excludedTabs`)
  *
- * Guarantees that a failed classification never drops any tab.
+ * Guarantees that a failed classification never drops any tab and respects hysteresis over incremental updates.
  */
 export function classifyLiveTabs(
   allTabs: LiveTab[],
@@ -320,13 +489,16 @@ export function classifyLiveTabs(
     renamedSignatures: {},
     lockedGroups: [],
     excludedTabUrls: [],
-    dismissedSignatures: []
-  }
+    dismissedSignatures: [],
+    dismissedTabSets: []
+  },
+  previousResult?: GroupingResult
 ): GroupingResult {
   const excludedUrlSet = new Set(
     (corrections.excludedTabUrls ?? []).map(normalizeUrlForComparison)
   );
   const dismissedSigSet = new Set(corrections.dismissedSignatures ?? []);
+  const dismissedSets = corrections.dismissedTabSets ?? [];
 
   const restrictedTabs = allTabs.filter((t) => t.isRestricted || t.isInternal);
   const excludedTabs = allTabs.filter(
@@ -349,6 +521,18 @@ export function classifyLiveTabs(
     const unsortedForced: LiveTab[] = [];
     const claimedTabKeys = new Set<string>();
 
+    // Map previous auto group assignment per tabKey/url for assignment hysteresis
+    const prevGroupByTabKey = new Map<string, AutoGroup>();
+    const prevGroupByUrl = new Map<string, AutoGroup>();
+    if (previousResult) {
+      for (const pg of previousResult.groups) {
+        for (const pt of pg.tabs) {
+          prevGroupByTabKey.set(getTabSelectionKey(pt), pg);
+          prevGroupByUrl.set(normalizeUrlForComparison(pt.url), pg);
+        }
+      }
+    }
+
     // 1. Apply Locked Groups first (never rearranged by incremental updates)
     for (const lockedSnap of corrections.lockedGroups) {
       const lockedUrlSet = new Set(lockedSnap.tabUrls.map(normalizeUrlForComparison));
@@ -369,10 +553,12 @@ export function classifyLiveTabs(
           signature: `locked:${lockedSnap.id}`,
           name: lockedSnap.name,
           reason: `Locked by you — preserved across live updates and browser restarts.`,
-          signals: ['Locked group', `${matchedTabs.length} active tab(s)`],
+          signals: ['Locked by you', `${matchedTabs.length} active tab(s)`],
           confidence: 'high',
+          cohesion: 1,
           locked: true,
           userModified: true,
+          isConfirmed: true,
           tabKeys: matchedTabs.map(getTabSelectionKey),
           tabs: matchedTabs,
           score: 10
@@ -406,65 +592,95 @@ export function classifyLiveTabs(
         id: `manual:${groupName}`,
         signature: `manual:${groupName.toLowerCase()}`,
         name: groupName,
-        reason: `Grouped from your manual assignment and preserved across restarts.`,
-        signals: ['User-assigned group'],
+        reason: `Confirmed by your manual assignment and preserved across restarts.`,
+        signals: ['Confirmed manually'],
         confidence: 'high',
+        cohesion: 1,
         locked: false,
         userModified: true,
+        isConfirmed: true,
         tabKeys: assignedTabs.map(getTabSelectionKey),
         tabs: assignedTabs,
         score: 9
       });
     }
 
-    // 3. Deduplicate exact normalized URLs only during similarity clustering
-    // (duplicate instances stay attached to whichever group their canonical URL joins)
+    // 3. Deduplicate canonical URLs for clustering while isolating auth/incomplete-meta tabs
     const canonicalToTabs = new Map<string, LiveTab[]>();
     const eligibleReps: LiveTab[] = [];
+    const unsortedAuto: LiveTab[] = [];
+    const heldIncompleteByPrevGroup = new Map<string, LiveTab[]>();
+
     for (const tab of remainingForAuto) {
-      const norm = normalizeUrlForComparison(tab.url);
-      const list = canonicalToTabs.get(norm);
+      const feat = extractTabFeatures(tab);
+      const prevGroup =
+        prevGroupByTabKey.get(getTabSelectionKey(tab)) ??
+        prevGroupByUrl.get(feat.canonicalUrl);
+
+      if (feat.isIncompleteMeta) {
+        // Keep a momentarily loading tab in its prior auto-group if not navigated away to a blank page permanently
+        if (prevGroup && !prevGroup.locked && tab.url !== 'about:blank') {
+          const list = heldIncompleteByPrevGroup.get(prevGroup.id) ?? [];
+          list.push(tab);
+          heldIncompleteByPrevGroup.set(prevGroup.id, list);
+        } else {
+          unsortedAuto.push(tab);
+        }
+        continue;
+      }
+
+      if (feat.isAuthPage) {
+        unsortedAuto.push(tab);
+        continue;
+      }
+
+      const list = canonicalToTabs.get(feat.canonicalUrl);
       if (list) {
         list.push(tab);
       } else {
-        canonicalToTabs.set(norm, [tab]);
+        canonicalToTabs.set(feat.canonicalUrl, [tab]);
         eligibleReps.push(tab);
       }
     }
 
-    const tokenCache = eligibleReps.map((t) => tokenizeTabSubject(t));
-    const workflowCache = eligibleReps.map((t) => detectWorkflowLabels(t));
-    const entityCache = eligibleReps.map((t) => extractDevEntityKeys(t.title, t.url));
-    const scopeCache = eligibleReps.map((t) => extractDomainScopeKey(t.url));
+    // 4. Cached Feature Extraction & Inverted Index Candidate Generation
+    const featCache = eligibleReps.map((t) => extractTabFeatures(t));
+    const wsIndex = buildWorkspaceMatchIndex(existingWorkspaces);
+    const wsCache = featCache.map((f) => findMatchingWorkspaces(f, wsIndex));
 
-    // Build inverted index so even 300+ tabs evaluate in milliseconds without blind O(n^2) scoring
     const candidatePairs = new Set<string>();
     const byToken = new Map<string, number[]>();
+    const byEntity = new Map<string, number[]>();
+    const byRegDomain = new Map<string, number[]>();
     const byScope = new Map<string, number[]>();
-    const byDevEntity = new Map<string, number[]>();
     const byNativeGroup = new Map<string, number[]>();
-    const byWorkflow = new Map<string, number[]>();
+    const byWorkspace = new Map<string, number[]>();
     const idxByChromeTabId = new Map<number, number>();
 
     eligibleReps.forEach((tab, idx) => {
+      const feat = featCache[idx];
       if (typeof tab.chromeTabId === 'number') {
         idxByChromeTabId.set(tab.chromeTabId, idx);
       }
-      for (const tok of tokenCache[idx]) {
+      for (const tok of feat.tokens) {
         const list = byToken.get(tok) ?? [];
         list.push(idx);
         byToken.set(tok, list);
       }
-      for (const ent of entityCache[idx]) {
-        const list = byDevEntity.get(ent) ?? [];
+      for (const ek of feat.identifierKeys) {
+        const list = byEntity.get(ek) ?? [];
         list.push(idx);
-        byDevEntity.set(ent, list);
+        byEntity.set(ek, list);
       }
-      const scope = scopeCache[idx];
-      if (scope) {
-        const list = byScope.get(scope) ?? [];
+      if (!feat.isGenericPortal && feat.registrableDomain && feat.registrableDomain !== 'localhost') {
+        const list = byRegDomain.get(feat.registrableDomain) ?? [];
         list.push(idx);
-        byScope.set(scope, list);
+        byRegDomain.set(feat.registrableDomain, list);
+      }
+      if (feat.pathScope) {
+        const list = byScope.get(feat.pathScope) ?? [];
+        list.push(idx);
+        byScope.set(feat.pathScope, list);
       }
       if (typeof tab.nativeGroupId === 'number' && tab.nativeGroupId >= 0) {
         const key = `${tab.windowId}:${tab.nativeGroupId}`;
@@ -472,17 +688,15 @@ export function classifyLiveTabs(
         list.push(idx);
         byNativeGroup.set(key, list);
       }
-      for (const wf of workflowCache[idx]) {
-        if (SPECIALIZED_WORKFLOWS.has(wf)) {
-          const list = byWorkflow.get(wf) ?? [];
-          list.push(idx);
-          byWorkflow.set(wf, list);
-        }
+      for (const wsId of wsCache[idx]) {
+        const list = byWorkspace.get(wsId) ?? [];
+        list.push(idx);
+        byWorkspace.set(wsId, list);
       }
     });
 
     const addBucketPairs = (indices: number[]) => {
-      if (indices.length > 30) return; // Skip overly generic ultra-high-frequency tokens
+      if (indices.length > 35) return;
       for (let a = 0; a < indices.length; a++) {
         for (let b = a + 1; b < indices.length; b++) {
           const lo = Math.min(indices[a], indices[b]);
@@ -493,19 +707,13 @@ export function classifyLiveTabs(
     };
 
     for (const bucket of byToken.values()) addBucketPairs(bucket);
-    for (const bucket of byDevEntity.values()) addBucketPairs(bucket);
+    for (const bucket of byEntity.values()) addBucketPairs(bucket);
+    for (const bucket of byRegDomain.values()) addBucketPairs(bucket);
     for (const bucket of byScope.values()) addBucketPairs(bucket);
     for (const bucket of byNativeGroup.values()) addBucketPairs(bucket);
-    // Connect specialized cross-window workflow buckets cleanly in linear O(N) time
-    for (const bucket of byWorkflow.values()) {
-      for (let k = 0; k < bucket.length - 1; k++) {
-        const lo = Math.min(bucket[k], bucket[k + 1]);
-        const hi = Math.max(bucket[k], bucket[k + 1]);
-        candidatePairs.add(`${lo}-${hi}`);
-      }
-    }
+    for (const bucket of byWorkspace.values()) addBucketPairs(bucket);
 
-    // Also include opener parent-child pairs
+    // Include opener parent-child links directly
     eligibleReps.forEach((tab, idx) => {
       if (typeof tab.openerTabId === 'number') {
         const parentIdx = idxByChromeTabId.get(tab.openerTabId);
@@ -517,22 +725,10 @@ export function classifyLiveTabs(
       }
     });
 
-    const parent = eligibleReps.map((_, idx) => idx);
-    const find = (x: number): number => {
-      while (parent[x] !== x) {
-        parent[x] = parent[parent[x]];
-        x = parent[x];
-      }
-      return x;
-    };
-    const union = (a: number, b: number) => {
-      const ra = find(a);
-      const rb = find(b);
-      if (ra !== rb) parent[rb] = ra;
-    };
-
-    const edgeReasons = new Map<string, PairAffinity>();
-    const PAIR_THRESHOLD = 2.6;
+    // 5. Pairwise Affinity Scoring (Positive Edges & Conflict Map)
+    const pairKeyOf = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+    const edgeScores = new Map<string, PairAffinity>();
+    const positiveEdges: Array<{ i: number; j: number; affinity: PairAffinity }> = [];
 
     for (const pairKey of candidatePairs) {
       const [iStr, jStr] = pairKey.split('-');
@@ -541,195 +737,505 @@ export function classifyLiveTabs(
       const affinity = scoreTabPair(
         eligibleReps[i],
         eligibleReps[j],
-        tokenCache[i],
-        tokenCache[j],
-        workflowCache[i],
-        workflowCache[j],
-        entityCache[i],
-        entityCache[j],
-        scopeCache[i],
-        scopeCache[j]
+        featCache[i],
+        featCache[j],
+        wsCache[i],
+        wsCache[j]
       );
-      if (affinity.score >= PAIR_THRESHOLD) {
-        union(i, j);
-        edgeReasons.set(pairKey, affinity);
+      edgeScores.set(pairKey, affinity);
+      if (!affinity.hasConflict && affinity.score >= PAIR_THRESHOLD) {
+        positiveEdges.push({ i, j, affinity });
       }
     }
 
-    const components = new Map<number, number[]>();
+    // Sort strongest relationships first for deterministic relationship-aware clustering
+    positiveEdges.sort(
+      (a, b) =>
+        b.affinity.score - a.affinity.score ||
+        Number(b.affinity.sharedStrongIdentifier) - Number(a.affinity.sharedStrongIdentifier)
+    );
+
+    // 6. Relationship-Aware Bounded Clustering (Prevents Naive Transitive Bridges)
+    const clusterOf = new Array<number>(eligibleReps.length).fill(-1);
+    const clusters = new Map<number, number[]>();
+    let nextClusterId = 0;
+
+    const getEdge = (u: number, v: number): PairAffinity | undefined =>
+      edgeScores.get(pairKeyOf(u, v));
+
+    const hasClusterConflict = (membersA: number[], membersB: number[]): boolean => {
+      for (const a of membersA) {
+        for (const b of membersB) {
+          const edge = getEdge(a, b);
+          if (edge?.hasConflict) return true;
+        }
+      }
+      return false;
+    };
+
+    const canNodeJoinCluster = (nodeIdx: number, members: number[], edgeScore: number): boolean => {
+      if (hasClusterConflict([nodeIdx], members)) return false;
+
+      let connected = 0;
+      let sharedStrongWithCluster = false;
+      for (const m of members) {
+        const edge = getEdge(nodeIdx, m);
+        if (edge && !edge.hasConflict && edge.score >= 2.2) {
+          connected++;
+          if (edge.sharedStrongIdentifier || edge.nativeGroupLinked) {
+            sharedStrongWithCluster = true;
+          }
+        }
+      }
+
+      if (members.length === 1) return true;
+      if (sharedStrongWithCluster) return true;
+      if (connected >= Math.ceil(members.length * 0.5)) return true;
+      // Only allow single-link growth when score is overwhelmingly strong (e.g., ticket or PR series)
+      return edgeScore >= 4.2 && connected >= 1;
+    };
+
+    const canMergeClusters = (membersA: number[], membersB: number[]): boolean => {
+      if (hasClusterConflict(membersA, membersB)) return false;
+      let strongCross = false;
+      let validCrossCount = 0;
+      const maxCross = membersA.length * membersB.length;
+      for (const a of membersA) {
+        for (const b of membersB) {
+          const edge = getEdge(a, b);
+          if (edge && !edge.hasConflict && edge.score >= 2.2) {
+            validCrossCount++;
+            if (edge.sharedStrongIdentifier || edge.nativeGroupLinked) {
+              strongCross = true;
+            }
+          }
+        }
+      }
+      if (strongCross && validCrossCount >= 1) return true;
+      return maxCross > 0 && validCrossCount / maxCross >= 0.5;
+    };
+
+    for (const { i, j, affinity } of positiveEdges) {
+      const ci = clusterOf[i];
+      const cj = clusterOf[j];
+
+      if (ci === -1 && cj === -1) {
+        const cid = nextClusterId++;
+        clusterOf[i] = cid;
+        clusterOf[j] = cid;
+        clusters.set(cid, [i, j]);
+      } else if (ci !== -1 && cj === -1) {
+        const members = clusters.get(ci)!;
+        if (canNodeJoinCluster(j, members, affinity.score)) {
+          clusterOf[j] = ci;
+          members.push(j);
+        }
+      } else if (ci === -1 && cj !== -1) {
+        const members = clusters.get(cj)!;
+        if (canNodeJoinCluster(i, members, affinity.score)) {
+          clusterOf[i] = cj;
+          members.push(i);
+        }
+      } else if (ci !== cj) {
+        const membersA = clusters.get(ci)!;
+        const membersB = clusters.get(cj)!;
+        if (canMergeClusters(membersA, membersB)) {
+          for (const node of membersB) {
+            clusterOf[node] = ci;
+            membersA.push(node);
+          }
+          clusters.delete(cj);
+        }
+      }
+    }
+
+    // 7. Assignment Hysteresis vs. Previous Classification Snapshot
+    if (previousResult && clusters.size > 0) {
+      const prevGroupsEligible = previousResult.groups.filter((g) => !g.locked && !g.userModified);
+      // Match current clusters to previous groups to keep existing cluster affinities measurable
+      const clusterByPrevId = new Map<string, number>();
+      for (const [cid, members] of clusters.entries()) {
+        const memberUrls = members.map((m) => featCache[m].canonicalUrl);
+        let bestPrev: AutoGroup | null = null;
+        let bestOverlap = 0;
+        for (const pg of prevGroupsEligible) {
+          const prevUrls = pg.tabs.map((t) => normalizeUrlForComparison(t.url));
+          const jac = overlapFraction(memberUrls, prevUrls);
+          if (jac >= 0.5 && jac > bestOverlap) {
+            bestOverlap = jac;
+            bestPrev = pg;
+          }
+        }
+        if (bestPrev && !clusterByPrevId.has(bestPrev.id)) {
+          clusterByPrevId.set(bestPrev.id, cid);
+        }
+      }
+
+      for (let idx = 0; idx < eligibleReps.length; idx++) {
+        const curCid = clusterOf[idx];
+        if (curCid === -1) continue;
+        const prevPg =
+          prevGroupByTabKey.get(getTabSelectionKey(eligibleReps[idx])) ??
+          prevGroupByUrl.get(featCache[idx].canonicalUrl);
+        if (!prevPg || prevPg.locked || prevPg.userModified) continue;
+        const retainedCid = clusterByPrevId.get(prevPg.id);
+        if (retainedCid === undefined || retainedCid === curCid) continue;
+
+        const curMembers = clusters.get(curCid);
+        const retainedMembers = clusters.get(retainedCid);
+        if (!curMembers || !retainedMembers) continue;
+        if (hasClusterConflict([idx], retainedMembers)) continue;
+
+        const avgTo = (members: number[]) => {
+          let sum = 0;
+          let cnt = 0;
+          for (const m of members) {
+            if (m === idx) continue;
+            const e = getEdge(idx, m);
+            if (e && !e.hasConflict && e.score > 0) {
+              sum += e.score;
+              cnt++;
+            }
+          }
+          return cnt > 0 ? sum / cnt : 0;
+        };
+
+        const curAffinity = avgTo(curMembers);
+        const prevAffinity = avgTo(retainedMembers);
+        if (prevAffinity >= 2.2 && curAffinity - prevAffinity < HYSTERESIS_SWITCH_MARGIN) {
+          clusterOf[idx] = retainedCid;
+          clusters.set(
+            curCid,
+            curMembers.filter((m) => m !== idx)
+          );
+          retainedMembers.push(idx);
+        }
+      }
+    }
+
+    // Track claimed reps (all clustered reps)
+    const usedIds = new Set<string>(groups.map((g) => g.id));
+    const singleIndices: number[] = [];
     for (let i = 0; i < eligibleReps.length; i++) {
-      const root = find(i);
-      const list = components.get(root) ?? [];
-      list.push(i);
-      components.set(root, list);
+      if (clusterOf[i] === -1) {
+        singleIndices.push(i);
+      }
     }
 
-    const unsortedAuto: LiveTab[] = [];
+    const builtAutoGroups: AutoGroup[] = [];
 
-    for (const indices of components.values()) {
-      const expandedTabs: LiveTab[] = [];
-      for (const idx of indices) {
-        const norm = normalizeUrlForComparison(eligibleReps[idx].url);
-        expandedTabs.push(...(canonicalToTabs.get(norm) ?? [eligibleReps[idx]]));
+    for (const members of clusters.values()) {
+      if (members.length < 2) {
+        for (const idx of members) singleIndices.push(idx);
+        continue;
       }
 
-      if (indices.length < 2) {
-        unsortedAuto.push(...expandedTabs);
-        continue;
+      const expandedTabs: LiveTab[] = [];
+      for (const idx of members) {
+        expandedTabs.push(...(canonicalToTabs.get(featCache[idx].canonicalUrl) ?? [eligibleReps[idx]]));
       }
 
       const tokenFreq = new Map<string, number>();
       const workflowFreq = new Map<string, number>();
-      const entityFreq = new Map<string, number>();
-      let edgeCount = 0;
+      const identifierFreq = new Map<string, number>();
+      let positiveEdgeCount = 0;
       let totalScore = 0;
+      let maxSignalCategories = 0;
+      let hasStrongIdentifier = false;
       let hasSharedScope = false;
+      let hasSharedDomainFamily = false;
       let hasOpenerLink = false;
       let hasNativeGroup = false;
+      let hasWorkspaceLink = false;
+      let hasTemporal = false;
+      let hasAdjacency = false;
 
-      const uniqueDomains = new Set(expandedTabs.map((t) => t.domain));
+      const maxPossibleEdges = (members.length * (members.length - 1)) / 2;
 
-      for (let a = 0; a < indices.length; a++) {
-        for (let b = a + 1; b < indices.length; b++) {
-          const lo = Math.min(indices[a], indices[b]);
-          const hi = Math.max(indices[a], indices[b]);
-          const edge = edgeReasons.get(`${lo}-${hi}`);
-          if (!edge) continue;
-          edgeCount += 1;
+      for (let a = 0; a < members.length; a++) {
+        for (let b = a + 1; b < members.length; b++) {
+          const edge = getEdge(members[a], members[b]);
+          if (!edge || edge.hasConflict || edge.score < 2.2) continue;
+          positiveEdgeCount++;
           totalScore += edge.score;
+          maxSignalCategories = Math.max(maxSignalCategories, edge.signalCategories);
+          if (edge.sharedStrongIdentifier) hasStrongIdentifier = true;
           if (edge.sharedScope) hasSharedScope = true;
+          if (edge.sharedDomainFamily) hasSharedDomainFamily = true;
           if (edge.openerLinked) hasOpenerLink = true;
           if (edge.nativeGroupLinked) hasNativeGroup = true;
+          if (edge.sharedWorkspaceLink) hasWorkspaceLink = true;
+          if (edge.temporalSupported) hasTemporal = true;
+          if (edge.adjacencySupported) hasAdjacency = true;
+
           for (const tok of edge.sharedTokens) {
             tokenFreq.set(tok, (tokenFreq.get(tok) ?? 0) + 1);
           }
           for (const wf of edge.sharedWorkflows) {
             workflowFreq.set(wf, (workflowFreq.get(wf) ?? 0) + 1);
           }
-          for (const ent of edge.sharedDevEntities) {
-            entityFreq.set(ent, (entityFreq.get(ent) ?? 0) + 1);
+          for (const idLabel of edge.sharedIdentifiers) {
+            identifierFreq.set(idLabel, (identifierFreq.get(idLabel) ?? 0) + 1);
           }
         }
       }
 
-      const avgEdgeScore = edgeCount > 0 ? totalScore / edgeCount : 0;
+      const cohesion = maxPossibleEdges > 0 ? positiveEdgeCount / maxPossibleEdges : 0;
+      const avgEdgeScore = positiveEdgeCount > 0 ? totalScore / positiveEdgeCount : 0;
+
+      // Calibrated confidence heuristic (never claims High on weak multi-tab chains)
       const confidence: GroupConfidence =
-        avgEdgeScore >= 3.2 || expandedTabs.length >= 3 || hasNativeGroup || entityFreq.size > 0 ? 'high' : 'medium';
+        (hasStrongIdentifier || hasNativeGroup || maxSignalCategories >= 2) &&
+        avgEdgeScore >= 3.3 &&
+        cohesion >= 0.5
+          ? 'high'
+          : 'medium';
 
       const topTokens = [...tokenFreq.entries()]
-        .sort((a, b) => b[1] - a[1])
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([tok]) => tok)
         .slice(0, 3);
+
+      const topIdentifiers = [...identifierFreq.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([label]) => label);
 
       const topWorkflow = [...workflowFreq.entries()]
         .sort((a, b) => b[1] - a[1])
         .map(([wf]) => wf)[0];
 
-      const topEntity = [...entityFreq.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .map(([ent]) => ent)[0];
+      const memberUrls = expandedTabs.map((t) => normalizeUrlForComparison(t.url));
+      const signature = computeSignature(expandedTabs, topTokens, topIdentifiers);
 
+      // Preserve stable ID across slight membership updates via previousResult overlap
+      let stableId = signature;
+      if (previousResult) {
+        const matchedPrev = previousResult.groups.find(
+          (pg) =>
+            !pg.locked &&
+            !pg.userModified &&
+            !usedIds.has(pg.id) &&
+            overlapFraction(
+              memberUrls,
+              pg.tabs.map((t) => normalizeUrlForComparison(t.url))
+            ) >= 0.5
+        );
+        if (matchedPrev) {
+          stableId = matchedPrev.id;
+        }
+      }
+      if (usedIds.has(stableId)) {
+        stableId = `${signature}:${groups.length + builtAutoGroups.length + 1}`;
+      }
+      usedIds.add(stableId);
+
+      // Attach any transiently incomplete-metadata tabs previously anchored here
+      const heldExtras = heldIncompleteByPrevGroup.get(stableId) ?? [];
+      if (heldExtras.length > 0) {
+        expandedTabs.push(...heldExtras);
+        heldIncompleteByPrevGroup.delete(stableId);
+      }
+
+      const renamedTitle = corrections.renamedSignatures[signature];
+      const matchesDismissedSet = dismissedSets.some((dSet) => overlapFraction(memberUrls, dSet) >= 0.7);
+      if ((dismissedSigSet.has(signature) || matchesDismissedSet) && !renamedTitle) {
+        unsortedAuto.push(...expandedTabs);
+        continue;
+      }
+
+      const uniqueDomains = new Set(expandedTabs.map((t) => t.domain));
       const signals: string[] = [];
-      if (topEntity) {
-        signals.push(`Shared entity (${topEntity})`);
+      for (const idLabel of topIdentifiers.slice(0, 2)) {
+        signals.push(idLabel);
       }
       if (topTokens.length > 0) {
-        signals.push(`Shared keywords: ${topTokens.map((t) => `"${t}"`).join(', ')}`);
+        signals.push(`Keywords: ${topTokens.map((t) => `"${t}"`).join(', ')}`);
       }
-      if (topWorkflow) {
-        signals.push(`Topic: ${topWorkflow}`);
-      }
-      if (hasOpenerLink) {
-        signals.push('Opened from related parent tab');
-      }
-      if (hasNativeGroup) {
-        signals.push('Chrome Tab Group');
-      }
-      if (hasSharedScope) {
-        signals.push('Same project URL path');
-      }
-      if (uniqueDomains.size > 1) {
-        signals.push(`Spans ${uniqueDomains.size} domains`);
-      }
+      if (hasNativeGroup) signals.push('Chrome Tab Group');
+      if (hasOpenerLink) signals.push('Opened from related parent tab');
+      if (hasSharedScope || hasSharedDomainFamily) signals.push('Related project URL path');
+      if (hasWorkspaceLink) signals.push('Matches saved workspace');
+      if (topWorkflow) signals.push(`Topic: ${topWorkflow}`);
+      if (hasTemporal) signals.push('Co-active window timing');
+      if (hasAdjacency) signals.push('Adjacent tabs');
+      if (uniqueDomains.size > 1) signals.push(`Spans ${uniqueDomains.size} domains`);
 
       const windowSet = new Set(expandedTabs.map((t) => t.windowIndex));
       const windowNote =
         windowSet.size === 1 ? `in Window ${[...windowSet][0]}` : `across ${windowSet.size} windows`;
 
       const reasonParts: string[] = [];
+      if (topIdentifiers.length > 0) {
+        reasonParts.push(`they share ${topIdentifiers[0].toLowerCase()}`);
+      }
       if (topTokens.length > 0) {
         reasonParts.push(
-          `titles and URLs share ${topTokens
+          `titles and paths share ${topTokens
             .slice(0, 2)
             .map((t) => `"${toTitleCase(t)}"`)
             .join(' and ')}`
         );
       }
-      if (hasOpenerLink) {
-        reasonParts.push('tabs were opened directly from one another');
-      }
-      if (topWorkflow) {
-        reasonParts.push(`they relate to ${topWorkflow}`);
-      } else if (hasSharedScope) {
-        reasonParts.push('they share the same project path');
-      }
+      if (hasOpenerLink) reasonParts.push('tabs were opened directly from one another');
+      if (hasWorkspaceLink) reasonParts.push('context matches an active saved workspace');
+      if (hasSharedScope) reasonParts.push('they share the same project path');
 
       const reason =
         reasonParts.length > 0
-          ? `These ${expandedTabs.length} tabs ${windowNote} belong together because ${reasonParts.join(', and ')}.`
-          : `These ${expandedTabs.length} tabs ${windowNote} share strong URL and title similarity.`;
-
-      const signature = computeSignature(expandedTabs, topTokens);
-      const renamedTitle = corrections.renamedSignatures[signature];
-      if (dismissedSigSet.has(signature) && !renamedTitle) {
-        unsortedAuto.push(...expandedTabs);
-        continue;
-      }
+          ? `These ${expandedTabs.length} tabs ${windowNote} belong together because ${reasonParts.slice(0, 3).join(', and ')}.`
+          : `These ${expandedTabs.length} tabs ${windowNote} share strong metadata and browsing context similarity.`;
 
       const name =
-        renamedTitle || buildSuggestedName(expandedTabs, topTokens, topWorkflow, existingWorkspaces);
+        renamedTitle || buildSuggestedName(expandedTabs, topTokens, topIdentifiers, topWorkflow, existingWorkspaces);
 
-      groups.push({
-        id: signature,
+      builtAutoGroups.push({
+        id: stableId,
         signature,
         name,
         reason,
         signals,
         confidence,
+        cohesion: Number(cohesion.toFixed(2)),
         locked: false,
         userModified: Boolean(renamedTitle),
+        isConfirmed: Boolean(renamedTitle),
         tabKeys: expandedTabs.map(getTabSelectionKey),
         tabs: expandedTabs,
-        score: totalScore
+        score: Number(totalScore.toFixed(2))
       });
     }
 
-    groups.sort((a, b) => {
+    // Reconstruct a prior group cleanly if one of its 2 members transiently entered incomplete metadata during navigation
+    const remainingSingleIndices: number[] = [];
+    const claimedByHeldRebuild = new Set<number>();
+
+    if (previousResult && heldIncompleteByPrevGroup.size > 0) {
+      const prevById = new Map(previousResult.groups.map((g) => [g.id, g]));
+      for (const [prevId, extras] of [...heldIncompleteByPrevGroup.entries()]) {
+        const prevPg = prevById.get(prevId);
+        if (!prevPg || usedIds.has(prevId)) continue;
+
+        const matchingSingles = singleIndices.filter((idx) => {
+          if (claimedByHeldRebuild.has(idx)) return false;
+          const pg =
+            prevGroupByTabKey.get(getTabSelectionKey(eligibleReps[idx])) ??
+            prevGroupByUrl.get(featCache[idx].canonicalUrl);
+          return pg?.id === prevId;
+        });
+
+        if (matchingSingles.length > 0) {
+          const rebuiltTabs: LiveTab[] = [];
+          for (const idx of matchingSingles) {
+            claimedByHeldRebuild.add(idx);
+            rebuiltTabs.push(...(canonicalToTabs.get(featCache[idx].canonicalUrl) ?? [eligibleReps[idx]]));
+          }
+          rebuiltTabs.push(...extras);
+          usedIds.add(prevId);
+          heldIncompleteByPrevGroup.delete(prevId);
+
+          builtAutoGroups.push({
+            ...prevPg,
+            confidence: prevPg.confidence === 'high' ? 'medium' : prevPg.confidence,
+            reason: `${prevPg.reason} Preserved while a tab is reloading metadata.`,
+            tabKeys: rebuiltTabs.map(getTabSelectionKey),
+            tabs: rebuiltTabs
+          });
+        }
+      }
+    }
+
+    for (const idx of singleIndices) {
+      if (!claimedByHeldRebuild.has(idx)) {
+        remainingSingleIndices.push(idx);
+      }
+    }
+
+    // Any leftover held incomplete tabs not claimed return cleanly to Unsorted
+    for (const extras of heldIncompleteByPrevGroup.values()) {
+      unsortedAuto.push(...extras);
+    }
+
+    // Remaining singletons go to Unsorted, and emit gentle "Possible match" hints if adjacent/moderate score exists
+    const allGroups = [...groups, ...builtAutoGroups];
+    const repByKey = new Map<string, number>();
+    eligibleReps.forEach((rep, idx) => repByKey.set(getTabSelectionKey(rep), idx));
+
+    const suggestedMatches: UnsortedMatchSuggestion[] = [];
+    for (const idx of remainingSingleIndices) {
+      const repTab = eligibleReps[idx];
+      const expanded = canonicalToTabs.get(featCache[idx].canonicalUrl) ?? [repTab];
+      unsortedAuto.push(...expanded);
+
+      let bestTarget: AutoGroup | null = null;
+      let bestScore = 0;
+      let bestReason = '';
+
+      for (const ag of builtAutoGroups) {
+        const memberIndices = ag.tabs
+          .map((t) => repByKey.get(getTabSelectionKey(t)))
+          .filter((v): v is number => v !== undefined);
+        if (memberIndices.length === 0) continue;
+        if (hasClusterConflict([idx], memberIndices)) continue;
+
+        let maxS = 0;
+        let topEdge: PairAffinity | undefined;
+        for (const m of memberIndices) {
+          const e = getEdge(idx, m);
+          if (e && !e.hasConflict && e.score > maxS) {
+            maxS = e.score;
+            topEdge = e;
+          }
+        }
+        if (maxS >= 1.9 && maxS > bestScore && topEdge) {
+          bestScore = maxS;
+          bestTarget = ag;
+          bestReason =
+            topEdge.sharedIdentifiers[0] ||
+            (topEdge.sharedTokens.length > 0
+              ? `Shares keyword "${topEdge.sharedTokens[0]}"`
+              : topEdge.openerLinked
+                ? 'Opened from related tab'
+                : 'Related browsing context');
+        }
+      }
+
+      if (bestTarget) {
+        suggestedMatches.push({
+          tabKey: getTabSelectionKey(repTab),
+          tabUrl: repTab.url,
+          tabTitle: repTab.title,
+          targetGroupId: bestTarget.id,
+          targetGroupName: bestTarget.name,
+          reason: bestReason,
+          score: Number(bestScore.toFixed(2))
+        });
+      }
+    }
+
+    allGroups.sort((a, b) => {
       if (a.locked !== b.locked) return a.locked ? -1 : 1;
       if (a.confidence !== b.confidence) return a.confidence === 'high' ? -1 : 1;
       return b.tabs.length - a.tabs.length || b.score - a.score;
     });
 
     return {
-      groups,
+      groups: allGroups,
       unsortedTabs: [...unsortedForced, ...unsortedAuto],
       restrictedTabs,
-      excludedTabs
+      excludedTabs,
+      suggestedMatches
     };
   } catch {
-    // Fail-safe: never drop a tab if classification encounters unexpected input
     return {
       groups: [],
       unsortedTabs: activeTabs,
       restrictedTabs,
-      excludedTabs
+      excludedTabs,
+      suggestedMatches: []
     };
   }
 }
 
-/**
- * Legacy-compatible helper returning AutoGroups mapped to TabGroupSuggestion for quick popup previews.
- */
 export function suggestTabGroups(
   allTabs: LiveTab[],
   existingWorkspaces: Workspace[] = [],
@@ -816,7 +1322,6 @@ export function applyReassignTab(
     [norm]: targetGroupName
   };
 
-  // If moving out of a locked group, prune from locked URLs
   const nextLocked = corrections.lockedGroups
     .map((lg) => {
       if (lg.name === targetGroupName) {
@@ -857,7 +1362,6 @@ export function applyMergeGroups(
     (lg) => lg.id !== sourceGroup.id && lg.id !== targetGroup.id
   );
 
-  // Lock merged group if either source or target was locked, or keep as explicit assignment
   const nextLocked =
     sourceGroup.locked || targetGroup.locked
       ? [
@@ -918,11 +1422,15 @@ export function applyRestoreExcludedTabUrl(
 
 export function applyDismissGroupSignature(
   corrections: GroupCorrections,
-  signature: string
+  signature: string,
+  tabs: LiveTab[] = []
 ): GroupCorrections {
+  const urlFingerprint = Array.from(new Set(tabs.map((t) => normalizeUrlForComparison(t.url))));
+  const existingSets = corrections.dismissedTabSets ?? [];
   return {
     ...corrections,
-    dismissedSignatures: Array.from(new Set([...(corrections.dismissedSignatures ?? []), signature]))
+    dismissedSignatures: Array.from(new Set([...(corrections.dismissedSignatures ?? []), signature])),
+    dismissedTabSets: urlFingerprint.length > 0 ? [...existingSets, urlFingerprint] : existingSets
   };
 }
 

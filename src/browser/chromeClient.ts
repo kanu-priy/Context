@@ -122,6 +122,7 @@ export function mapChromeTabToLiveTab(
   const groupId = typeof tab.groupId === 'number' && tab.groupId >= 0 ? tab.groupId : undefined;
   const groupInfo = groupId !== undefined ? tabGroupMeta?.get(groupId) : undefined;
 
+  const now = Date.now();
   return {
     chromeTabId: tab.id,
     openerTabId: tab.openerTabId,
@@ -145,7 +146,9 @@ export function mapChromeTabToLiveTab(
     isRestricted: restricted.isRestricted,
     restrictedReason: restricted.reason,
     isExcluded: excludedSet.has(domain.toLowerCase()),
-    lastUpdatedAt: Date.now()
+    firstSeenAt: now,
+    lastActivatedAt: tab.active ? now : undefined,
+    lastUpdatedAt: now
   };
 }
 

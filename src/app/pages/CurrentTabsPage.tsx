@@ -636,6 +636,7 @@ export const CurrentTabsPage: React.FC = () => {
                     <div className="tab-list">
                       {grouping.unsortedTabs.map((tab) => {
                         const key = getTabSelectionKey(tab);
+                        const match = grouping.suggestedMatches?.find((m) => m.tabKey === key);
                         return (
                           <TabRow
                             key={key}
@@ -649,6 +650,16 @@ export const CurrentTabsPage: React.FC = () => {
                             onToggleSelect={() => toggleTabSelection(key)}
                             actionSlot={
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                {match && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs"
+                                    title={`Possible match: ${match.reason}`}
+                                    onClick={() => void reassignTabToGroup(tab, match.targetGroupName)}
+                                  >
+                                    + {match.targetGroupName}
+                                  </button>
+                                )}
                                 <span className="badge">W{tab.windowIndex}</span>
                                 <select
                                   className="select"

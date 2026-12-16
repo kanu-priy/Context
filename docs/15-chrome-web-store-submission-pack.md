@@ -80,7 +80,7 @@
 - Interactive first-run onboarding guide (revisitable non-destructively from Settings) and signup-free **Help, Feedback & Redacted Diagnostics**.
 - *(Note: Spatial Context Map visualization is deferred beyond v1.0.0.)*
 
-**Verified Release Package:** `d:\Context\context-extension-v1.0.0.zip` (`700,807` bytes, `35` production entries, verified cleanly via extracted ZIP Chrome Stable E2E `11/11` and `50/50` Vitest specs).
+**Verified Release Package:** `d:\Context\context-extension-v1.0.0.zip` (`705,873` bytes, `35` production entries, verified cleanly via extracted ZIP Chrome Stable E2E `11/11` and `53/53` Vitest specs).
 
 ---
 
