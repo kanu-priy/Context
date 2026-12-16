@@ -203,6 +203,19 @@ describe('Grouping Evaluation Suite (Easy / Difficult / Ambiguous + 18 Special C
       expect(urls.includes('https://www.bing.com/search?q=spotify') && urls.includes('https://www.bing.com/search?q=chatgpt+full+form')).toBe(false);
       expect(urls.includes('https://www.bing.com/search?q=spotify') && urls.includes('https://careers.ibm.com/applications')).toBe(false);
     }
+
+    // Even if those 10 unrelated multi-domain tabs were previously placed inside ONE native Chrome group ("Chatgpt Bing"),
+    // Context must break apart the oversized mixed native group rather than blindly preserving it.
+    const trappedInNative = screenshotTabs.map((t) => ({
+      ...t,
+      nativeGroupId: 42,
+      nativeGroupTitle: 'Chatgpt Bing'
+    }));
+    const splitRes = classifyLiveTabs(trappedInNative);
+    for (const g of splitRes.groups) {
+      expect(g.tabs.length).toBeLessThan(6);
+      expect(g.name).not.toBe('Chatgpt Bing');
+    }
   });
 
   it('handles special cases: duplicates, pinned tabs, internal/restricted pages, native Chrome Tab Groups, and assignment hysteresis', () => {

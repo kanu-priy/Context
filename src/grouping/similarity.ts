@@ -113,7 +113,8 @@ function scoreTabPair(
   fa: TabFeatures,
   fb: TabFeatures,
   wsA: string[],
-  wsB: string[]
+  wsB: string[],
+  isCohesiveNativeGroup = true
 ): PairAffinity {
   const sharedTokens: string[] = [];
   for (const t of fa.tokens) {
@@ -154,12 +155,15 @@ function scoreTabPair(
     (typeof b.chromeTabId === 'number' && a.openerTabId === b.chromeTabId)
   );
 
-  const nativeGroupLinked = Boolean(
+  const rawNativeSame = Boolean(
     typeof a.nativeGroupId === 'number' &&
     a.nativeGroupId >= 0 &&
     a.nativeGroupId === b.nativeGroupId &&
     sameWindow
   );
+  // Only treat small/focused Chrome Tab Groups as cohesive grouping anchors;
+  // oversized mixed Chrome groups (e.g., 10+ multi-domain tabs) act as weak hints only.
+  const nativeGroupLinked = rawNativeSame && isCohesiveNativeGroup;
 
   const sharedScope = Boolean(fa.pathScope && fb.pathScope && fa.pathScope === fb.pathScope);
   const sharedDomainFamily = Boolean(
@@ -336,6 +340,8 @@ function scoreTabPair(
   if (nativeGroupLinked) {
     score += 4.0;
     signalCategories++;
+  } else if (rawNativeSame && hasSemanticSupport) {
+    score += 0.8;
   }
 
   if (sharedWorkspaceLink) {
@@ -725,6 +731,15 @@ export function classifyLiveTabs(
       }
     });
 
+    // Identify cohesive vs oversized/mixed Chrome native Tab Groups before candidate generation
+    const cohesiveNativeKeys = new Set<string>();
+    for (const [nativeKey, indices] of byNativeGroup.entries()) {
+      const domainCount = new Set(indices.map((idx) => featCache[idx].registrableDomain)).size;
+      if (indices.length <= 5 && domainCount <= 3) {
+        cohesiveNativeKeys.add(nativeKey);
+      }
+    }
+
     // 5. Pairwise Affinity Scoring (Positive Edges & Conflict Map)
     const pairKeyOf = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
     const edgeScores = new Map<string, PairAffinity>();
@@ -734,13 +749,23 @@ export function classifyLiveTabs(
       const [iStr, jStr] = pairKey.split('-');
       const i = Number(iStr);
       const j = Number(jStr);
+      const ta = eligibleReps[i];
+      const tb = eligibleReps[j];
+      const isCohesive =
+        typeof ta.nativeGroupId === 'number' &&
+        ta.nativeGroupId >= 0 &&
+        ta.nativeGroupId === tb.nativeGroupId &&
+        ta.windowId === tb.windowId
+          ? cohesiveNativeKeys.has(`${ta.windowId}:${ta.nativeGroupId}`)
+          : false;
       const affinity = scoreTabPair(
-        eligibleReps[i],
-        eligibleReps[j],
+        ta,
+        tb,
         featCache[i],
         featCache[j],
         wsCache[i],
-        wsCache[j]
+        wsCache[j],
+        isCohesive
       );
       edgeScores.set(pairKey, affinity);
       if (!affinity.hasConflict && affinity.score >= PAIR_THRESHOLD) {

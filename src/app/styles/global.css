@@ -1027,11 +1027,11 @@ a:focus-visible {
 }
 
 .tab-badges {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  max-width: 240px;
+  white-space: nowrap;
 }
 
 .tab-badges .select,
@@ -1054,13 +1054,22 @@ a:focus-visible {
 }
 
 .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 11px;
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-warm);
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .badge-warning {
