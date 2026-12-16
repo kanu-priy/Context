@@ -2,11 +2,17 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
-const EXT_DIR = path.resolve(process.env.CONTEXT_E2E_EXT_DIR || 'd:/Context/dist');
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const EXT_DIR = path.resolve(process.env.CONTEXT_E2E_EXT_DIR || path.join(ROOT_DIR, 'dist'));
 const SNAPSHOT_DIR = path.resolve(
-  'C:/Users/hp/.gemini/antigravity/brain/b4dda406-e90e-4c60-b3d8-b8e524a87fc8/snapshots'
+  process.env.CONTEXT_E2E_SNAPSHOT_DIR ||
+    (fs.existsSync('C:/Users/hp/.gemini/antigravity/brain/b4dda406-e90e-4c60-b3d8-b8e524a87fc8')
+      ? 'C:/Users/hp/.gemini/antigravity/brain/b4dda406-e90e-4c60-b3d8-b8e524a87fc8/snapshots'
+      : path.join(ROOT_DIR, '.e2e-snapshots'))
 );
 
 const CHROME_PATHS = [
