@@ -107,11 +107,17 @@ function readAllFromStore<T>(store: IDBObjectStore): Promise<T[]> {
  * Mirrors heavy historical datasets (workspaces + checkpoints, recovery records, restore logs, events)
  * into durable IndexedDB inside a single atomic readwrite transaction.
  */
-export async function syncHeavyStateToIndexedDb(store: ContextStore): Promise<void> {
+export async function syncHeavyStateToIndexedDb(
+  store: ContextStore
+): Promise<{ ok: boolean; error?: string }> {
   const db = await openContextDb();
-  if (!db) return;
+  if (!db) {
+    return hasIndexedDbSupport()
+      ? { ok: false, error: 'Could not open ContextVaultDB IndexedDB transaction.' }
+      : { ok: true };
+  }
 
-  await new Promise<void>((resolve) => {
+  return new Promise<{ ok: boolean; error?: string }>((resolve) => {
     try {
       const tx = db.transaction(
         [STORES.WORKSPACES, STORES.RECOVERY, STORES.RESTORES, STORES.RESTORE_RUNS, STORES.EVENTS, STORES.META],
@@ -124,11 +130,16 @@ export async function syncHeavyStateToIndexedDb(store: ContextStore): Promise<vo
       replaceStoreItems(tx.objectStore(STORES.EVENTS), store.activityEvents);
       tx.objectStore(STORES.META).put({ key: 'lastSyncedAt', value: Date.now() });
 
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
-      resolve();
+      tx.oncomplete = () => resolve({ ok: true });
+      tx.onerror = () =>
+        resolve({ ok: false, error: tx.error?.message || 'IndexedDB sync transaction failed.' });
+      tx.onabort = () =>
+        resolve({ ok: false, error: tx.error?.message || 'IndexedDB sync transaction aborted.' });
+    } catch (err) {
+      resolve({
+        ok: false,
+        error: err instanceof Error ? err.message : 'IndexedDB sync error.'
+      });
     }
   });
 }

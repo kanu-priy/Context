@@ -3,6 +3,7 @@ import {
   clearContextIndexedDb,
   getStorageQuotaEstimate,
   isIndexedDbAvailable,
+  readHeavyStateFromIndexedDb,
   requestPersistentStorage,
   syncHeavyStateToIndexedDb
 } from './indexedDbClient';
@@ -16,6 +17,8 @@ const STORAGE_KEY = 'context_store_v1';
 const PALETTE_CACHE_KEY = 'context_theme_palette_v1';
 const MODE_CACHE_KEY = 'context_theme_mode_v1';
 const SYNC_CHANNEL_NAME = 'context-db-sync';
+
+let lastIdbSyncError: string | null = null;
 
 export class StorageUnavailableError extends Error {
   constructor(message: string) {
@@ -101,6 +104,16 @@ export async function loadStore(): Promise<ContextStore> {
         throw new StorageUnavailableError(chrome.runtime.lastError.message || 'Chrome storage read error.');
       }
       if (!result || !(STORAGE_KEY in result)) {
+        const recoveredIdb = await readHeavyStateFromIndexedDb().catch(() => null);
+        if (recoveredIdb && (recoveredIdb.workspaces.length > 0 || recoveredIdb.recoveryRecords.length > 0)) {
+          return migrateAndValidateStore({
+            ...createEmptyStore(),
+            workspaces: recoveredIdb.workspaces,
+            recoveryRecords: recoveredIdb.recoveryRecords,
+            restoreOperations: recoveredIdb.restoreOperations,
+            activityEvents: recoveredIdb.activityEvents
+          });
+        }
         return createEmptyStore();
       }
       const migrated = migrateAndValidateStore(result[STORAGE_KEY]);
@@ -159,7 +172,8 @@ export async function saveStore(store: ContextStore): Promise<ContextStore> {
       }
     }
 
-    await syncHeavyStateToIndexedDb(validated);
+    const idbRes = await syncHeavyStateToIndexedDb(validated);
+    lastIdbSyncError = idbRes.ok ? null : (idbRes.error || 'IndexedDB mirror sync failed.');
     broadcastStoreSync();
   };
 
@@ -170,6 +184,7 @@ export async function saveStore(store: ContextStore): Promise<ContextStore> {
 }
 
 export async function clearAllLocalData(): Promise<ContextStore> {
+  lastIdbSyncError = null;
   const empty = createEmptyStore();
   cacheThemeForBoot(empty.settings.themePalette, empty.settings.theme);
   if (hasChromeStorage()) {
@@ -233,6 +248,9 @@ export async function getBackupHealthReport(
   const warnings: string[] = [];
   if (storageError) {
     warnings.push(`Primary storage warning: ${storageError}`);
+  }
+  if (lastIdbSyncError) {
+    warnings.push(`IndexedDB mirror sync warning: ${lastIdbSyncError}`);
   }
   if (!idbHealthy) {
     warnings.push('IndexedDB vault unavailable in this context; relying on primary local storage only.');

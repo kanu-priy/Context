@@ -61,9 +61,21 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
   const [draftHint, setDraftHint] = useState<string | null>(() =>
     initialDraft.whereLeftOff ? 'Auto-prefilled from open tabs — edit anything anytime.' : null
   );
+  const [threadDescriptions, setThreadDescriptions] = useState<Array<{ groupName: string; description: string }>>([]);
   const [includedTabs, setIncludedTabs] = useState<LiveTab[]>(tabs);
   const [includedGroups, setIncludedGroups] = useState<AutoGroup[]>(groupsToSave ?? []);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, saving]);
 
   // Automatically enhance unmodified capture draft when an AI provider is enabled in Settings
   useEffect(() => {
@@ -74,6 +86,7 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
     let cancelled = false;
     void generateAiCaptureDraft({
       tabs: sourceTabs,
+      groups: isMultiThread ? groupsToSave : undefined,
       fallbackName: initialName || initialDraft.suggestedName,
       aiSettings,
       excludedDomains
@@ -82,6 +95,9 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
       if (!nameTouchedRef.current && res.suggestedName) setName(res.suggestedName);
       if (!noteTouchedRef.current && res.whereLeftOff) setContextNote(res.whereLeftOff);
       if (!nextTouchedRef.current && res.nextStep) setNextStep(res.nextStep);
+      if (res.suggestedThreadDescriptions?.length) {
+        setThreadDescriptions(res.suggestedThreadDescriptions);
+      }
       setDraftHint(`Auto-drafted via ${res.providerUsed.replace(/_/g, ' ')} — edit anything anytime.`);
     });
 
@@ -118,23 +134,36 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
       if (aiSettings && aiSettings.provider !== 'disabled') {
         const res = await generateAiCaptureDraft({
           tabs: sourceTabs,
+          groups: isMultiThread ? includedGroups : undefined,
           fallbackName: name || initialName,
           aiSettings,
           excludedDomains
         });
-        if (!name.trim()) setName(res.suggestedName);
-        if (!contextNote.trim()) setContextNote(res.whereLeftOff);
-        if (!nextStep.trim()) setNextStep(res.nextStep);
+        if (!nameTouchedRef.current || !name.trim()) setName(res.suggestedName);
+        if (!noteTouchedRef.current || !contextNote.trim()) setContextNote(res.whereLeftOff);
+        if (!nextTouchedRef.current || !nextStep.trim()) setNextStep(res.nextStep);
+        if (res.suggestedThreadDescriptions?.length) {
+          setThreadDescriptions(res.suggestedThreadDescriptions);
+        }
         setDraftHint(
           res.isFallback
-            ? 'AI provider unavailable — applied local deterministic draft (all fields editable).'
+            ? 'AI provider unavailable — applied local deterministic draft (user-edited fields preserved).'
             : `Drafted via ${res.providerUsed.replace(/_/g, ' ')} from sanitized metadata.`
         );
       } else {
-        const det = buildDeterministicCaptureDraft(sourceTabs, name || initialName);
-        if (!name.trim()) setName(det.suggestedName);
-        if (!contextNote.trim()) setContextNote(det.whereLeftOff);
-        if (!nextStep.trim()) setNextStep(det.nextStep);
+        const det = await generateAiCaptureDraft({
+          tabs: sourceTabs,
+          groups: isMultiThread ? includedGroups : undefined,
+          fallbackName: name || initialName,
+          aiSettings: { provider: 'disabled', externalConsentGranted: false },
+          excludedDomains
+        });
+        if (!nameTouchedRef.current || !name.trim()) setName(det.suggestedName);
+        if (!noteTouchedRef.current || !contextNote.trim()) setContextNote(det.whereLeftOff);
+        if (!nextTouchedRef.current || !nextStep.trim()) setNextStep(det.nextStep);
+        if (det.suggestedThreadDescriptions?.length) {
+          setThreadDescriptions(det.suggestedThreadDescriptions);
+        }
         setDraftHint('Prefilled from local tab titles and entities (AI disabled).');
       }
     } finally {
@@ -370,25 +399,30 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
                   Included threads ({includedGroups.length} threads · {totalTabCount} tabs)
                 </span>
                 <div className="tab-list" style={{ maxHeight: 190, overflowY: 'auto' }}>
-                  {includedGroups.map((g) => (
-                    <div key={g.id} className="tab-row">
-                      <span className="tab-favicon-fallback" aria-hidden="true">
-                        <Layers size={11} />
-                      </span>
-                      <div className="tab-meta">
-                        <div className="tab-title">{g.name}</div>
-                        <div className="tab-domain">{g.tabs.length} tabs · {g.reason}</div>
+                  {includedGroups.map((g) => {
+                    const aiThreadDesc = threadDescriptions.find(
+                      (td) => td.groupName.toLowerCase() === g.name.toLowerCase()
+                    )?.description;
+                    return (
+                      <div key={g.id} className="tab-row">
+                        <span className="tab-favicon-fallback" aria-hidden="true">
+                          <Layers size={11} />
+                        </span>
+                        <div className="tab-meta">
+                          <div className="tab-title">{g.name}</div>
+                          <div className="tab-domain">{g.tabs.length} tabs · {aiThreadDesc || g.reason}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleRemoveGroup(g.id)}
+                          aria-label={`Remove thread ${g.name}`}
+                        >
+                          <X size={13} />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => handleRemoveGroup(g.id)}
-                        aria-label={`Remove thread ${g.name}`}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ) : (

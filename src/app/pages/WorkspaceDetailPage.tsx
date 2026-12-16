@@ -10,7 +10,6 @@ import {
   GitMerge,
   History,
   Layers,
-  Network,
   Pencil,
   Pin,
   PinOff,
@@ -33,7 +32,6 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { AddTabsModal } from '../components/AddTabsModal';
 import {
   WorkspaceCheckpointsDiffView,
-  WorkspaceContextMapView,
   WorkspaceStudioView,
   WorkspaceThreadsView
 } from '../components/WorkspaceSubViews';
@@ -158,6 +156,8 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
   const activeRestoreBanner =
     restoreResult && restoreResult.workspaceId === workspace.id ? restoreResult : null;
 
+  const effectiveDetailTab = activeWorkspaceDetailTab === 'map' ? 'overview' : activeWorkspaceDetailTab;
+
   return (
     <div className="page-container">
       <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -172,7 +172,6 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
               { id: 'overview', label: 'Overview', icon: null },
               { id: 'threads', label: `Threads (${workspace.threads?.length ?? 0})`, icon: <Layers size={13} /> },
               { id: 'studio', label: 'Studio', icon: <Sparkles size={13} /> },
-              { id: 'map', label: 'Context Map', icon: <Network size={13} /> },
               { id: 'checkpoints', label: `Checkpoints (${workspace.checkpoints?.length ?? 0})`, icon: <History size={13} /> }
             ] as const
           ).map((tab) => (
@@ -180,8 +179,8 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
               key={tab.id}
               type="button"
               role="tab"
-              aria-selected={activeWorkspaceDetailTab === tab.id}
-              className={`detail-tab ${activeWorkspaceDetailTab === tab.id ? 'active' : ''}`}
+              aria-selected={effectiveDetailTab === tab.id}
+              className={`detail-tab ${effectiveDetailTab === tab.id ? 'active' : ''}`}
               onClick={() => setActiveWorkspaceDetailTab(tab.id)}
             >
               {tab.icon}
@@ -363,13 +362,22 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
         </div>
       )}
 
-      {activeWorkspaceDetailTab === 'threads' && <WorkspaceThreadsView workspace={workspace} />}
-      {activeWorkspaceDetailTab === 'studio' && <WorkspaceStudioView workspace={workspace} />}
-      {activeWorkspaceDetailTab === 'map' && <WorkspaceContextMapView workspace={workspace} />}
-      {activeWorkspaceDetailTab === 'checkpoints' && <WorkspaceCheckpointsDiffView workspace={workspace} />}
+      {effectiveDetailTab === 'threads' && <WorkspaceThreadsView workspace={workspace} />}
+      {effectiveDetailTab === 'studio' && <WorkspaceStudioView workspace={workspace} />}
+      {effectiveDetailTab === 'checkpoints' && <WorkspaceCheckpointsDiffView workspace={workspace} />}
 
-      {activeWorkspaceDetailTab === 'overview' && (
+      {effectiveDetailTab === 'overview' && (
         <>
+          {liveDrift.newRelatedTabs.length === 0 && (
+            <div
+              className="banner"
+              style={{ marginBottom: 14, padding: '8px 12px', fontSize: 12.5, color: 'var(--text-secondary)' }}
+            >
+              <span>
+                <strong>Live Drift:</strong> No new untracked related tabs detected across open Chrome windows.
+              </span>
+            </div>
+          )}
           {liveDrift.newRelatedTabs.length > 0 && (
             <div className="banner banner-info" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
               <span>

@@ -1221,6 +1221,8 @@ a:focus-visible {
   font-weight: 600;
   color: var(--text-primary);
   margin: 0 0 4px 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .workspace-row-note {
@@ -1244,6 +1246,10 @@ a:focus-visible {
   border-radius: var(--radius-pill);
   margin: 0;
   font-weight: 500;
+  max-width: min(100%, 420px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .workspace-row-meta {

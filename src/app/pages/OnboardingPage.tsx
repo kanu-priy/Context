@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, Lock, Palette } from 'lucide-react';
+import { ArrowRight, CheckCircle2, FolderKanban, Layers, Lock, Palette, RotateCcw, Sparkles } from 'lucide-react';
 import { ThemePalette } from '../types';
 import { useContextApp } from '../hooks/useContextApp';
 import { ContextLeafLogo, OnboardingCompanionIllustration } from '../components/Illustrations';
@@ -12,9 +12,19 @@ const PALETTES: Array<{ id: ThemePalette; label: string }> = [
   { id: 'archive', label: 'Archive' }
 ];
 
+const DEMO_TABS = [
+  { title: 'OAuth 2.1 Token Refresh Spec', domain: 'datatracker.ietf.org' },
+  { title: 'PR #418: Refresh rotation fix', domain: 'github.com' },
+  { title: 'Session Expiry Local Notes', domain: 'notes.internal' }
+];
+
 export const OnboardingPage: React.FC = () => {
   const { store, updateSettings, completeOnboarding, runtimeMode } = useContextApp();
   const [submitting, setSubmitting] = useState(false);
+  const [demoSaved, setDemoSaved] = useState(false);
+  const [demoLocked, setDemoLocked] = useState(false);
+
+  const hasSavedWork = store.workspaces.length > 0;
 
   const handleContinue = async (requestPerms: boolean) => {
     setSubmitting(true);
@@ -58,9 +68,9 @@ export const OnboardingPage: React.FC = () => {
           <div className="step-item">
             <span className="step-num">1</span>
             <div>
-              <div style={{ fontWeight: 600, marginBottom: 2 }}>Automatic live discovery &amp; grouping</div>
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>Automatic cross-window tab discovery</div>
               <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                Context automatically discovers open tabs across windows, clusters related tasks with clear explanations, and keeps ambiguous tabs visible in Unsorted.
+                Context automatically discovers open tabs across your normal Chrome windows and groups related pages with transparent explanations—keeping uncertain tabs visible in <strong>Unsorted</strong>.
               </div>
             </div>
           </div>
@@ -68,9 +78,9 @@ export const OnboardingPage: React.FC = () => {
           <div className="step-item">
             <span className="step-num">2</span>
             <div>
-              <div style={{ fontWeight: 600, marginBottom: 2 }}>Save ongoing work intentionally</div>
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>Correct groups, Save, or Park cleanly</div>
               <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                Save one group, multiple groups, or selected tabs into a Workspace alongside your <em>Where I left off</em> and <em>Next step</em> notes.
+                Rename, lock, split, or merge detected clusters—Context remembers your rules. <strong>Save</strong> a Workspace with your <em>Where I left off</em> and <em>Next step</em> notes, or <strong>Park</strong> it to close only those saved tabs with one-click <strong>Undo Park</strong> recovery.
               </div>
             </div>
           </div>
@@ -78,13 +88,110 @@ export const OnboardingPage: React.FC = () => {
           <div className="step-item">
             <span className="step-num">3</span>
             <div>
-              <div style={{ fontWeight: 600, marginBottom: 2 }}>Checkpoints &amp; safe recovery</div>
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>Reassemble drift &amp; resume safely</div>
               <div style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>
-                Return days later to resume cleanly in a dedicated window, compare Workspace Checkpoints, or recover sessions safely after a crash.
+                When new related tabs drift across windows, Context lets you fold them in or resume in a clean dedicated window with native Chrome Tab Groups—never clobbering unrelated tabs.
               </div>
             </div>
           </div>
         </div>
+
+        {/* Realistic Interactive Mini-Example using real UI tokens */}
+        <section
+          aria-label="Interactive example of tabs becoming a saved task"
+          style={{
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-md)',
+            padding: 14,
+            marginBottom: 16
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 }}>
+              <Layers size={14} color="var(--accent)" />
+              <span>Interactive example: how 3 open tabs become a recoverable task</span>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() => setDemoLocked((v) => !v)}
+              >
+                <Lock size={11} />
+                {demoLocked ? 'Group locked' : 'Lock group'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                onClick={() => setDemoSaved((v) => !v)}
+              >
+                {demoSaved ? (
+                  <>
+                    <RotateCcw size={11} />
+                    Reset demo
+                  </>
+                ) : (
+                  <>
+                    <FolderKanban size={11} />
+                    Try Save Task
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {!demoSaved ? (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                <span className="pill" style={{ background: 'var(--accent-tint)', color: 'var(--accent)' }}>
+                  Detected cluster: Auth Token Fix · 3 tabs
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  Why grouped: shared topic &amp; opener link{demoLocked ? ' · User-locked' : ''}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gap: 5 }}>
+                {DEMO_TABS.map((t) => (
+                  <div
+                    key={t.title}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '5px 8px',
+                      borderRadius: 6,
+                      background: 'var(--bg-warm)',
+                      fontSize: 12
+                    }}
+                  >
+                    <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
+                    <span style={{ color: 'var(--text-muted)', fontSize: 11, flexShrink: 0 }}>{t.domain}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'var(--bg-warm)',
+                border: '1px solid var(--accent-border)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--accent)', marginBottom: 4 }}>
+                <CheckCircle2 size={14} />
+                <span>Workspace Saved: Auth Token Fix (3 tabs · 1 thread)</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                <strong>Where I left off:</strong> Verified refresh rotation logic against IETF draft.<br />
+                <strong>Next step:</strong> Re-run session timeout unit tests and merge PR #418.
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Studio Theme Picker */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
@@ -107,14 +214,20 @@ export const OnboardingPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="banner" style={{ marginBottom: 22, background: 'var(--bg-warm)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 4 }}>
+        <div className="banner" style={{ marginBottom: 22, background: 'var(--bg-warm)', display: 'grid', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
             <Lock size={14} color="var(--accent)" />
-            <span>Permissions &amp; privacy</span>
+            <span>Permissions &amp; privacy · Local-first by default</span>
           </div>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            Context only asks for <strong>Tabs</strong> and <strong>Local Storage</strong> permission so it can list your open tab titles/URLs and save workspaces on your device. It never reads page contents, never collects browsing history, and never sends data to a server.
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            Your open tab titles, URLs, and saved workspaces stay on your device inside local browser storage (Chrome Storage &amp; local IndexedDB). Zero account or server required.
           </p>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+            <Sparkles size={13} color="var(--accent)" style={{ marginTop: 2, flexShrink: 0 }} />
+            <span>
+              <strong>Optional AI is OFF by default:</strong> Context runs 100% deterministically offline. You can keep AI disabled forever, or optionally enable local Chrome AI / Ollama / BYO key later in Settings with explicit consent.
+            </span>
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
@@ -124,7 +237,7 @@ export const OnboardingPage: React.FC = () => {
             disabled={submitting}
             onClick={() => handleContinue(false)}
           >
-            Skip for now
+            {hasSavedWork ? 'Return to app' : 'Skip for now'}
           </button>
 
           <button
@@ -133,7 +246,11 @@ export const OnboardingPage: React.FC = () => {
             disabled={submitting}
             onClick={() => handleContinue(true)}
           >
-            {runtimeMode === 'extension' ? 'Allow tab access & continue' : 'Continue to preview'}
+            {hasSavedWork
+              ? 'Save preferences & return'
+              : runtimeMode === 'extension'
+                ? 'Allow tab access & continue'
+                : 'Continue to preview'}
             <ArrowRight size={15} className="btn-arrow" />
           </button>
         </div>

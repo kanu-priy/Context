@@ -296,6 +296,7 @@ export const SidePanelApp: React.FC = () => {
                       className="btn btn-xs"
                       onClick={() => void handleToggleLock(g)}
                       title={g.locked ? 'Unlock group' : 'Lock group'}
+                      aria-label={g.locked ? `Unlock ${g.name} group` : `Lock ${g.name} group`}
                     >
                       {g.locked ? <Lock size={11} /> : <Unlock size={11} />}
                     </button>
@@ -353,6 +354,7 @@ export const SidePanelApp: React.FC = () => {
                             className="btn btn-xs"
                             onClick={() => void handleAddTabToPinned(t)}
                             title={`Add to "${pinnedWorkspace.name}"`}
+                            aria-label={`Add ${t.title} to ${pinnedWorkspace.name}`}
                           >
                             <Plus size={11} />
                           </button>
@@ -375,7 +377,13 @@ export const SidePanelApp: React.FC = () => {
                   <div key={`${t.chromeTabId ?? idx}-${t.url}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 12, padding: '4px 6px', background: 'var(--bg-warm)', borderRadius: 6 }}>
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</span>
                     {pinnedWorkspace && !t.isRestricted && (
-                      <button type="button" className="btn btn-xs" onClick={() => void handleAddTabToPinned(t)} title={`Add to ${pinnedWorkspace.name}`}>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => void handleAddTabToPinned(t)}
+                        title={`Add to ${pinnedWorkspace.name}`}
+                        aria-label={`Add ${t.title} to ${pinnedWorkspace.name}`}
+                      >
                         <Plus size={11} />
                       </button>
                     )}

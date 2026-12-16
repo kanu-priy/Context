@@ -3,7 +3,12 @@
   "name": "Context — Browser Workspaces & Recovery",
   "short_name": "Context",
   "version": "1.0.0",
+  "minimum_chrome_version": "116",
+  "homepage_url": "https://github.com/kanu-priy/Context",
   "description": "Come back to your work, not just your tabs. Automatically organises open tabs, preserves your notes, and restores workspaces locally.",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  },
   "incognito": "spanning",
   "permissions": [
     "tabs",

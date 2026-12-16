@@ -532,8 +532,13 @@ export const CurrentTabsPage: React.FC = () => {
                     ))}
                   </div>
                 ) : (
-                  <div className="banner" style={{ marginBottom: 20 }}>
-                    No strong topic clusters detected right now. Open related pages or select tabs manually below to save a workspace.
+                  <div className="banner" style={{ marginBottom: 20, display: 'grid', gap: 6 }}>
+                    <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                      No automatic topic clusters detected right now
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                      Open 2 or more related tabs across windows to cluster automatically, click <strong>Organize</strong> on Unsorted tabs below to inspect looser matches, or check individual tabs manually to save a Workspace.
+                    </div>
                   </div>
                 )}
 

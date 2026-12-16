@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Cpu, Download, Plus, Shield, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { BookOpen, Bug, Check, Copy, Cpu, Download, ExternalLink, LifeBuoy, Plus, Shield, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import {
   AiProviderMode,
   AiSettings,
@@ -83,7 +83,51 @@ export const SettingsPage: React.FC = () => {
   const [aiCap, setAiCap] = useState<AiCapabilityStatus | null>(null);
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showDiagnosticsPreview, setShowDiagnosticsPreview] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const totalCheckpointsCount = store.workspaces.reduce(
+    (sum, ws) => sum + (ws.checkpoints?.length ?? 0),
+    0
+  );
+
+  const redactedDiagnosticReport = JSON.stringify(
+    {
+      app: 'Context',
+      version: '1.0.0',
+      schemaVersion: store.schemaVersion,
+      runtimeMode,
+      theme: `${store.settings.themePalette} (${resolvedTheme})`,
+      uiDensity: store.settings.uiDensity,
+      motionMode: store.settings.motionMode,
+      discoveryPaused: Boolean(store.settings.discoveryPaused),
+      aiProvider: store.settings.aiSettings.provider,
+      externalConsentGranted: Boolean(store.settings.aiSettings.externalConsentGranted),
+      hasApiKeyConfigured: Boolean(store.settings.aiSettings.apiKey),
+      counts: {
+        workspaces: store.workspaces.length,
+        checkpoints: totalCheckpointsCount,
+        parkOperations: store.parkOperations.length,
+        recoveryRecords: store.recoveryRecords.length,
+        lockedGroups: store.groupCorrections.lockedGroups.length,
+        excludedDomains: store.settings.excludedDomains.length
+      },
+      localStorageBytes: storageBytes,
+      privacyNote: 'Redacted diagnostics exclude all URLs, tab titles, notes, API keys, and browsing history.'
+    },
+    null,
+    2
+  );
+
+  const handleCopyDiagnostics = async () => {
+    try {
+      await navigator.clipboard.writeText(redactedDiagnosticReport);
+      showToast('Copied redacted diagnostic report (no URLs or keys).');
+    } catch {
+      setShowDiagnosticsPreview(true);
+      showToast('Clipboard blocked; copy from the diagnostic preview below.');
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -674,6 +718,118 @@ export const SettingsPage: React.FC = () => {
             <Trash2 size={14} />
             Delete all data
           </button>
+        </div>
+      </div>
+
+      <h2 className="section-label">Help, Feedback &amp; Diagnostics</h2>
+      <div className="settings-group" style={{ marginBottom: 24 }}>
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Interactive onboarding &amp; guide</div>
+            <p className="settings-row-desc">
+              Revisit the first-run walkthrough anytime without losing any saved workspaces, checkpoints, or preferences.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void updateSettings({ onboardingCompleted: false })}
+          >
+            <BookOpen size={14} />
+            Open User Guide
+          </button>
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">Bug reports, feature ideas &amp; source code</div>
+            <p className="settings-row-desc">
+              Submit voluntary feedback on GitHub Issues or inspect our public privacy policy. Nothing is ever sent automatically.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <a
+              className="btn btn-sm"
+              href="https://github.com/kanu-priy/Context/issues/new?labels=bug"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Bug size={14} />
+              Report a Bug
+            </a>
+            <a
+              className="btn btn-sm"
+              href="https://github.com/kanu-priy/Context/issues/new?labels=enhancement"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <LifeBuoy size={14} />
+              Suggest Feature
+            </a>
+            <a
+              className="btn btn-sm"
+              href="./privacy.html"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Shield size={14} />
+              Privacy Policy
+            </a>
+            <a
+              className="btn btn-sm"
+              href="https://github.com/kanu-priy/Context"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink size={14} />
+              GitHub Repo
+            </a>
+          </div>
+        </div>
+
+        <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div className="settings-row-title">Redacted diagnostic report</div>
+              <p className="settings-row-desc">
+                Preview exact version, counts, and storage health before copying—strictly excludes URLs, tab titles, notes, and API keys.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowDiagnosticsPreview((v) => !v)}
+              >
+                {showDiagnosticsPreview ? 'Hide preview' : 'Preview data'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => void handleCopyDiagnostics()}
+              >
+                <Copy size={14} />
+                Copy redacted diagnostics
+              </button>
+            </div>
+          </div>
+
+          {showDiagnosticsPreview && (
+            <pre
+              style={{
+                margin: 0,
+                padding: 12,
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-warm)',
+                border: '1px solid var(--border-subtle)',
+                fontSize: 12,
+                overflowX: 'auto',
+                color: 'var(--text-secondary)'
+              }}
+            >
+              {redactedDiagnosticReport}
+            </pre>
+          )}
         </div>
       </div>
 

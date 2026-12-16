@@ -448,7 +448,7 @@ const ResumeTaskModalInner: React.FC<{
 
                     <div className="reentry-grid" style={{ fontSize: 12 }}>
                       <div>
-                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>Where you stopped</div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>Where you left off</div>
                         <div>{reentryBrief.whereYouStopped}</div>
                       </div>
                       <div>
@@ -456,7 +456,7 @@ const ResumeTaskModalInner: React.FC<{
                         <div>{reentryBrief.suggestedNextAction}</div>
                       </div>
                       <div>
-                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>What changed</div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>What changed since checkpoint</div>
                         <ul style={{ margin: 0, paddingLeft: 16 }}>
                           {reentryBrief.whatChanged.map((c, idx) => (
                             <li key={idx}>{c}</li>
@@ -464,14 +464,30 @@ const ResumeTaskModalInner: React.FC<{
                         </ul>
                       </div>
                       <div>
-                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>Still pending</div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2 }}>Still pending &amp; tab availability</div>
                         <ul style={{ margin: 0, paddingLeft: 16 }}>
                           {reentryBrief.whatsStillPending.map((p, idx) => (
                             <li key={idx}>{p}</li>
                           ))}
+                          {reentryBrief.alreadyOpenTabs && reentryBrief.alreadyOpenTabs.length > 0 && (
+                            <li>Already open ({reentryBrief.alreadyOpenTabs.length}): {reentryBrief.alreadyOpenTabs.slice(0, 2).join(', ')}</li>
+                          )}
+                          {reentryBrief.missingSavedTabs && reentryBrief.missingSavedTabs.length > 0 && (
+                            <li>Missing ({reentryBrief.missingSavedTabs.length}): {reentryBrief.missingSavedTabs.slice(0, 2).join(', ')}</li>
+                          )}
+                          {reentryBrief.newlyDetectedRelatedTabs && reentryBrief.newlyDetectedRelatedTabs.length > 0 && (
+                            <li>New related tabs ({reentryBrief.newlyDetectedRelatedTabs.length}): {reentryBrief.newlyDetectedRelatedTabs.slice(0, 2).join(', ')}</li>
+                          )}
                         </ul>
                       </div>
                     </div>
+
+                    {reentryBrief.interpretations && reentryBrief.interpretations.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                        <strong style={{ color: 'var(--amber)' }}>AI Interpretation: </strong>
+                        {reentryBrief.interpretations.map((i) => i.text).join(' · ')}
+                      </div>
+                    )}
 
                     {reentryBrief.evidence.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 11 }}>

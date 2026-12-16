@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Privacy Policy for Context — a local-first Chrome Manifest V3 browser workspace and context-recovery extension."
+    />
+    <link rel="icon" type="image/png" href="./icons/icon-32.png" />
+    <title>Privacy Policy — Context</title>
+    <script src="./theme-boot.js"></script>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f5f0;
+        --surface: #ffffff;
+        --text: #1c211e;
+        --muted: #535c56;
+        --accent: #2b684e;
+        --border: #e2ddd3;
+      }
+      [data-theme='dark'] {
+        --bg: #131513;
+        --surface: #1b1e1b;
+        --text: #f2efe9;
+        --muted: #a4a9a1;
+        --accent: #58b388;
+        --border: rgba(88, 179, 136, 0.22);
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        line-height: 1.65;
+        padding: 40px 20px 80px;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 36px 40px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 30px;
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        margin: 28px 0 8px;
+        font-size: 18px;
+        color: var(--accent);
+      }
+      p, li {
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .meta {
+        font-size: 13px;
+        color: var(--muted);
+        margin-bottom: 24px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 600;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p style="margin: 0 0 12px; font-size: 13px;">
+        <a href="./landing.html">&larr; Back to Context</a>
+      </p>
+      <h1>Privacy Policy</h1>
+      <div class="meta">
+        <strong>Product:</strong> Context — Browser Workspaces &amp; Recovery (Chrome Manifest V3) ·
+        <strong>Last Updated:</strong> December 2026
+      </div>
+
+      <p>
+        <strong>Context is built local-first.</strong> We do not operate user accounts, analytics
+        trackers, advertising SDKs, or remote cloud databases. Your open tabs, notes, and saved
+        workspaces belong exclusively to you on your own device.
+      </p>
+
+      <h2>1. Data Accessed &amp; Processed Locally</h2>
+      <ul>
+        <li>
+          <strong>Open Tab Metadata (<code>tabs</code> permission):</strong> Context reads open tab
+          titles, URLs, favicons, pinned status, window IDs, and native Chrome tab group metadata
+          locally in order to cluster related tabs on Live Desk, detect duplicates, selectively close
+          parked tabs, and reopen saved workspaces.
+        </li>
+        <li>
+          <strong>Local Storage (<code>storage</code>, <code>unlimitedStorage</code>, IndexedDB):</strong>
+          Saved Workspaces, Threads, your <em>Where I left off</em> and <em>Next step</em> notes,
+          Checkpoints, manual group locks/corrections, and recovery snapshots are stored locally in
+          <code>chrome.storage.local</code> and <code>ContextVaultDB</code> IndexedDB.
+        </li>
+      </ul>
+
+      <h2>2. What Context Never Does</h2>
+      <ul>
+        <li>Never scrapes, injects scripts into, or reads full webpage body contents.</li>
+        <li>Never scans or collects your full browser history API.</li>
+        <li>Never sells, rents, or transmits browsing data to Context developers or third-party trackers.</li>
+        <li>Never modifies your New Tab page or closes unrelated browser windows without explicit action.</li>
+      </ul>
+
+      <h2>3. Incognito &amp; Excluded Domains</h2>
+      <p>
+        Incognito access is opt-in and disabled by default. Even when enabled in Chrome and Settings,
+        incognito tabs are strictly excluded from rolling crash-guard snapshots and all AI prompts.
+        You may exclude specific domains or individual URLs at any time in Live Desk or Settings.
+      </p>
+
+      <h2>4. Optional AI Assistance (Disabled by Default)</h2>
+      <p>
+        All core Context features run offline with deterministic local rules. If you explicitly choose
+        an optional AI provider in Settings (Chrome Built-in AI, self-hosted Local Ollama, or your own
+        OpenAI/Gemini API key):
+      </p>
+      <ul>
+        <li>Cloud providers (OpenAI / Gemini via your own API key) require your explicit API key, explicit consent checkbox, and Chrome optional host permission grant. Only redacted tab titles, redacted URLs, saved workspace notes, and checkpoint summaries for the requested action are sent to your chosen provider API.</li>
+        <li>Full webpage DOM content, incognito tabs, restricted pages, and excluded domains/URLs are never scraped or included in any prompt.</li>
+        <li>Sensitive query keys (e.g., tokens, auth, code, passwords), URL fragments, credentials, emails, and JWT/bearer path secrets are redacted locally before any prompt is built.</li>
+      </ul>
+
+      <h2>5. Your Data Controls (Export &amp; Deletion)</h2>
+      <p>
+        You can export a portable JSON backup anytime from <strong>Recovery &rarr; Export Backup</strong>,
+        or permanently wipe all local workspaces, checkpoints, and preferences from
+        <strong>Settings &rarr; Delete All Local Data</strong>. Uninstalling the extension removes all
+        extension storage from Chrome.
+      </p>
+
+      <h2>6. Contact &amp; Reporting a Privacy Concern</h2>
+      <p>
+        Source code and public issue tracking are hosted at
+        <a href="https://github.com/kanu-priy/Context" target="_blank" rel="noopener noreferrer">
+          github.com/kanu-priy/Context
+        </a>.
+        To report a privacy question or security concern, open an issue at
+        <a href="https://github.com/kanu-priy/Context/issues" target="_blank" rel="noopener noreferrer">
+          github.com/kanu-priy/Context/issues
+        </a>.
+      </p>
+    </main>
+  </body>
+</html>

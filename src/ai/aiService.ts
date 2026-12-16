@@ -1,8 +1,10 @@
 import {
   ActivityEvent,
+  AiClaim,
   AiDraftCapture,
   AiReentryBrief,
   AiSettings,
+  AutoGroup,
   LiveTab,
   Workspace
 } from '../app/types';
@@ -10,7 +12,7 @@ import { buildDeterministicCaptureDraft } from '../workspace/workspaceService';
 import { extractDomain } from '../utils/url';
 import { runStructuredAiPrompt } from './aiProvider';
 import { buildCaptureContextPacket, buildReentryContextPacket, ReentryContextPacket } from './contextBuilder';
-import { filterAuthorizedLiveTabs, sanitizeUrlForAi } from './privacyFilter';
+import { filterAuthorizedLiveTabs, sanitizeTitleForAi, sanitizeUrlForAi } from './privacyFilter';
 import { validateAiCaptureResponse, validateAiReentryResponse } from './validation';
 
 const reentryCache = new Map<string, { brief: AiReentryBrief; cachedAt: number }>();
@@ -46,6 +48,15 @@ export function buildDeterministicReentryBrief(packet: ReentryContextPacket): Ai
     whatsStillPending.push('All saved tabs have been marked reviewed.');
   }
 
+  const alreadyOpenTabs = packet.openTabSummaries.map(
+    (t) => `${t.title} (Window ${t.windowIndex})`
+  );
+  const missingSavedTabs = packet.missingTabSummaries.map((t) => t.title);
+  const newlyDetectedRelatedTabs = packet.newRelatedLiveSummaries.map(
+    (t) => `${t.title} (Window ${t.windowIndex})`
+  );
+  const importantNotesAndDecisions = packet.importantNotes.map((n) => `${n.label}: ${n.text}`);
+
   const firstPendingTab = packet.sanitizedTabSummaries.find((t) => !t.done);
   const suggestedNextAction = packet.recordedNextStep
     ? packet.recordedNextStep
@@ -55,6 +66,29 @@ export function buildDeterministicReentryBrief(packet: ReentryContextPacket): Ai
         ? `Resume and start with "${firstPendingTab.title}".`
         : 'Review your saved tabs or update your Next step note.';
 
+  const verifiedFacts: AiClaim[] = packet.evidenceCatalog
+    .filter((e) => e.reliability === 'verified')
+    .slice(0, 5)
+    .map((e) => ({
+      text: `${e.label}: ${e.detail}`,
+      citedSourceIds: [e.id]
+    }));
+
+  const interpretations: AiClaim[] = packet.evidenceCatalog
+    .filter((e) => e.reliability === 'inferred')
+    .slice(0, 3)
+    .map((e) => ({
+      text: `${e.label}: ${e.detail}`,
+      citedSourceIds: [e.id]
+    }));
+
+  const suggestedActions: AiClaim[] = [
+    {
+      text: suggestedNextAction,
+      citedSourceIds: packet.evidenceCatalog.slice(0, 2).map((e) => e.id)
+    }
+  ];
+
   return {
     workspaceId: packet.workspaceId,
     generatedAt: Date.now(),
@@ -62,7 +96,14 @@ export function buildDeterministicReentryBrief(packet: ReentryContextPacket): Ai
     whereYouStopped,
     whatChanged: whatChanged.slice(0, 5),
     whatsStillPending: whatsStillPending.slice(0, 5),
+    alreadyOpenTabs,
+    missingSavedTabs,
+    newlyDetectedRelatedTabs,
+    importantNotesAndDecisions,
     suggestedNextAction,
+    verifiedFacts,
+    interpretations,
+    suggestedActions,
     evidence: packet.evidenceCatalog,
     unavailableNotes: packet.unavailableFields,
     isFallback: true
@@ -79,7 +120,9 @@ export async function generateReentryBrief(params: {
   forceRefresh?: boolean;
 }): Promise<AiReentryBrief> {
   const { workspace, aiSettings, forceRefresh = false } = params;
-  const cacheKey = `${workspace.id}:${workspace.updatedAt}:${aiSettings.provider}:${params.liveTabs.length}`;
+  const packet = buildReentryContextPacket(params);
+  const modelKey = aiSettings.customModel?.trim() || aiSettings.ollamaModel?.trim() || 'default';
+  const cacheKey = `${workspace.id}:${workspace.updatedAt}:${packet.latestCheckpointId}:${packet.driftSignature}:${aiSettings.provider}:${modelKey}`;
 
   if (!forceRefresh) {
     const cached = reentryCache.get(cacheKey);
@@ -88,7 +131,6 @@ export async function generateReentryBrief(params: {
     }
   }
 
-  const packet = buildReentryContextPacket(params);
   const deterministic = buildDeterministicReentryBrief(packet);
 
   if (aiSettings.provider === 'disabled') {
@@ -97,15 +139,20 @@ export async function generateReentryBrief(params: {
 
   const systemPrompt = [
     'You are the Context Re-entry Brief assistant.',
-    'Respond strictly with valid JSON matching keys: whereYouStopped (string), whatChanged (string[]), whatsStillPending (string[]), suggestedNextAction (string), citedSourceIds (string[]).',
-    'NEVER invent webpage contents, user actions, or IDs not present in the packet.',
-    'Only cite exact source IDs from the evidence catalog or tab list.'
+    'Respond strictly with valid JSON matching keys: whereYouStopped (string), whatChanged (string[]), whatsStillPending (string[]), suggestedNextAction (string), verifiedFacts ({text, citedSourceIds}[]), interpretations ({text, citedSourceIds}[]), suggestedActions ({text, citedSourceIds}[]), citedSourceIds (string[]).',
+    'NEVER claim to have read webpage body contents, NEVER invent workspace activity or completion, and NEVER invent source IDs not listed in the packet.',
+    'Every item in verifiedFacts MUST cite exact allowedSourceIds from evidenceCatalog, tabs, or live drift summaries.'
   ].join(' ');
 
   const userPrompt = JSON.stringify({
     workspaceName: packet.workspaceName,
     status: packet.status,
+    latestCheckpointLabel: packet.latestCheckpointLabel,
     evidenceCatalog: packet.evidenceCatalog,
+    openTabsNow: packet.openTabSummaries,
+    missingSavedTabs: packet.missingTabSummaries,
+    newlyDetectedRelatedTabs: packet.newRelatedLiveSummaries,
+    importantNotes: packet.importantNotes,
     tabs: packet.sanitizedTabSummaries,
     unavailableFields: packet.unavailableFields
   });
@@ -129,33 +176,41 @@ export async function generateReentryBrief(params: {
 
 export async function generateAiCaptureDraft(params: {
   tabs: LiveTab[];
+  groups?: AutoGroup[];
   fallbackName: string;
   aiSettings: AiSettings;
   excludedDomains: string[];
   excludedTabUrls?: string[];
 }): Promise<AiDraftCapture> {
-  const deterministic = buildDeterministicCaptureDraft(params.tabs, params.fallbackName);
+  const deterministicBase = buildDeterministicCaptureDraft(params.tabs, params.fallbackName);
+  const deterministicGroupDescriptions = params.groups
+    ?.filter((g) => g.tabs.length > 0)
+    .map((g) => ({
+      groupName: g.name,
+      description: g.reason || `${g.tabs.length} related tabs`
+    }));
+  const deterministic: AiDraftCapture = {
+    ...deterministicBase,
+    ...(deterministicGroupDescriptions && deterministicGroupDescriptions.length > 0
+      ? { suggestedThreadDescriptions: deterministicGroupDescriptions }
+      : {}),
+    providerUsed: 'deterministic',
+    isFallback: true
+  };
+
   if (params.aiSettings.provider === 'disabled' || params.tabs.length === 0) {
-    return {
-      ...deterministic,
-      providerUsed: 'deterministic',
-      isFallback: true
-    };
+    return deterministic;
   }
 
   const packet = buildCaptureContextPacket(params);
   if (packet.sanitizedTabs.length === 0) {
-    return {
-      ...deterministic,
-      providerUsed: 'deterministic',
-      isFallback: true
-    };
+    return deterministic;
   }
 
   const systemPrompt = [
     'You draft concise browser Workspace capture notes from sanitized tab titles and URLs.',
-    'Respond strictly with JSON keys: suggestedName (string), whereLeftOff (string), nextStep (string).',
-    'Never invent information not implied by the tab titles/URLs.'
+    'Respond strictly with JSON keys: suggestedName (string), whereLeftOff (string), nextStep (string), optional suggestedThreadDescriptions ({ groupName: string, description: string }[]).',
+    'Never invent information not implied by the tab titles/URLs or group names.'
   ].join(' ');
 
   try {
@@ -167,18 +222,15 @@ export async function generateAiCaptureDraft(params: {
     const validated = validateAiCaptureResponse({
       rawText,
       fallbackName: deterministic.suggestedName,
-      providerUsed
+      providerUsed,
+      allowedGroupNames: params.groups?.map((g) => g.name)
     });
     if (validated) return validated;
   } catch {
     // Fall back deterministically cleanly
   }
 
-  return {
-    ...deterministic,
-    providerUsed: 'deterministic',
-    isFallback: true
-  };
+  return deterministic;
 }
 
 export interface UnsortedClusterSuggestion {
@@ -309,15 +361,23 @@ export async function suggestUnsortedClusters(params: {
 
   const indexedPayload = authorized.slice(0, 45).map((tab, index) => ({
     index,
-    title: tab.title.slice(0, 90),
+    ...(typeof tab.chromeTabId === 'number' ? { tabId: tab.chromeTabId } : {}),
+    title: sanitizeTitleForAi(tab.title),
     url: sanitizeUrlForAi(tab.url)
   }));
 
+  const tabByChromeId = new Map<number, { index: number; tab: LiveTab }>();
+  authorized.slice(0, 45).forEach((t, idx) => {
+    if (typeof t.chromeTabId === 'number') {
+      tabByChromeId.set(t.chromeTabId, { index: idx, tab: t });
+    }
+  });
+
   const systemPrompt = [
     'Organize the user\'s unsorted browser tabs into 2 to 6 meaningful project/intent groups.',
-    'Respond strictly with valid JSON: { "clusters": [{ "name": string, "reason": string, "tabIndices": number[] }] }.',
+    'Respond strictly with valid JSON: { "clusters": [{ "name": string, "reason": string, "tabIndices": number[], "tabIds"?: number[] }] }.',
     'Only include clear multi-tab groups (>=2 tabs per cluster). Leave genuinely unrelated one-offs out.',
-    'NEVER invent tabIndices outside the input list or assign the same tab twice.'
+    'NEVER invent tabIndices or tabIds outside the input list or assign the same tab twice.'
   ].join(' ');
 
   try {
@@ -332,7 +392,7 @@ export async function suggestUnsortedClusters(params: {
     const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
     const jsonText = fenced ? fenced[1].trim() : trimmed;
     const parsed = JSON.parse(jsonText) as {
-      clusters?: Array<{ name?: unknown; reason?: unknown; tabIndices?: unknown }>;
+      clusters?: Array<{ name?: unknown; reason?: unknown; tabIndices?: unknown; tabIds?: unknown }>;
     };
 
     if (!Array.isArray(parsed?.clusters)) return deterministic;
@@ -341,20 +401,36 @@ export async function suggestUnsortedClusters(params: {
     const validated: UnsortedClusterSuggestion[] = [];
     for (let i = 0; i < parsed.clusters.length; i++) {
       const c = parsed.clusters[i];
-      if (typeof c?.name !== 'string' || !c.name.trim() || !Array.isArray(c.tabIndices)) continue;
+      if (typeof c?.name !== 'string' || !c.name.trim()) continue;
       const clusterTabs: LiveTab[] = [];
-      for (const rawIdx of c.tabIndices) {
-        if (
-          typeof rawIdx === 'number' &&
-          Number.isInteger(rawIdx) &&
-          rawIdx >= 0 &&
-          rawIdx < authorized.length &&
-          !usedIndices.has(rawIdx)
-        ) {
-          usedIndices.add(rawIdx);
-          clusterTabs.push(authorized[rawIdx]);
+
+      if (Array.isArray(c.tabIds) && c.tabIds.length > 0) {
+        for (const rawTabId of c.tabIds) {
+          if (typeof rawTabId === 'number' && Number.isInteger(rawTabId)) {
+            const matched = tabByChromeId.get(rawTabId);
+            if (matched && !usedIndices.has(matched.index)) {
+              usedIndices.add(matched.index);
+              clusterTabs.push(matched.tab);
+            }
+          }
         }
+      } else if (Array.isArray(c.tabIndices)) {
+        for (const rawIdx of c.tabIndices) {
+          if (
+            typeof rawIdx === 'number' &&
+            Number.isInteger(rawIdx) &&
+            rawIdx >= 0 &&
+            rawIdx < authorized.length &&
+            !usedIndices.has(rawIdx)
+          ) {
+            usedIndices.add(rawIdx);
+            clusterTabs.push(authorized[rawIdx]);
+          }
+        }
+      } else {
+        continue;
       }
+
       if (clusterTabs.length < 2) continue;
       validated.push({
         id: `unsorted-ai-${i}`,

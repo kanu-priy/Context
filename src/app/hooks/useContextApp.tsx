@@ -243,8 +243,11 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [selectedTabKeys, setSelectedTabKeys] = useState<Set<string>>(() => new Set());
   const [activeNav, setActiveNavState] = useState<NavSection>('current-tabs');
   const [activeWorkspaceId, setActiveWorkspaceIdState] = useState<string | null>(null);
-  const [activeWorkspaceDetailTab, setActiveWorkspaceDetailTab] =
+  const [activeWorkspaceDetailTab, setActiveWorkspaceDetailTabState] =
     useState<WorkspaceDetailTab>('overview');
+  const setActiveWorkspaceDetailTab = useCallback((tab: WorkspaceDetailTab) => {
+    setActiveWorkspaceDetailTabState(tab === 'map' ? 'overview' : tab);
+  }, []);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null);
   const [restoringWorkspaceId, setRestoringWorkspaceId] = useState<string | null>(null);
@@ -267,7 +270,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const setActiveWorkspaceId = useCallback((id: string | null) => {
     setActiveWorkspaceIdState(id);
     if (!id) setActiveWorkspaceDetailTab('overview');
-  }, []);
+  }, [setActiveWorkspaceDetailTab]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -1252,7 +1255,9 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               ? `Opened ${finalRun.createdTabIds.length} tab(s), ${finalRun.failedTabs.length} failed.`
               : finalRun.status === 'cancelled'
                 ? `Stopped after opening ${finalRun.createdTabIds.length} tab(s).`
-                : `Could not restore "${input.workspace.name}".`
+                : finalRun.status === 'interrupted'
+                  ? 'Restoration was interrupted before completion. Check Recovery or Resume remaining.'
+                  : `Could not restore "${input.workspace.name}".`
       });
 
       let updated = upsertRestoreRunInStore(storeRef.current, finalRun);
@@ -1300,10 +1305,11 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const updateSettings = useCallback(
     async (patch: Partial<UserSettings>) => {
+      const current = storeRef.current;
       const nextStore: ContextStore = {
-        ...store,
+        ...current,
         settings: {
-          ...store.settings,
+          ...current.settings,
           ...patch
         }
       };
@@ -1317,7 +1323,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         await refreshLiveTabs(saved.settings.excludedDomains, saved.settings);
       }
     },
-    [persistStore, refreshLiveTabs, store]
+    [persistStore, refreshLiveTabs]
   );
 
   const completeOnboarding = useCallback(
@@ -1326,10 +1332,11 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (requestPerms) {
         granted = await requestTabsPermission();
       }
+      const current = storeRef.current;
       const nextStore: ContextStore = {
-        ...store,
+        ...current,
         settings: {
-          ...store.settings,
+          ...current.settings,
           onboardingCompleted: true,
           permissionsAcknowledged: granted
         }
@@ -1337,18 +1344,19 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       await persistStore(nextStore);
       await refreshLiveTabs(nextStore.settings.excludedDomains, nextStore.settings);
     },
-    [persistStore, refreshLiveTabs, store]
+    [persistStore, refreshLiveTabs]
   );
 
   const exportData = useCallback(() => {
+    const current = storeRef.current;
     const now = Date.now();
     const updatedStore: ContextStore = {
-      ...store,
+      ...current,
       lastPortableExportAt: now
     };
     void persistStore(updatedStore);
     return exportStoreToJson(updatedStore);
-  }, [persistStore, store]);
+  }, [persistStore]);
 
   const importData = useCallback(
     async (jsonText: string, mode: 'merge' | 'replace') => {
@@ -1357,31 +1365,57 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         return { ok: false, error: parsed.error };
       }
 
-      const preImportRec = {
-        id: createId(),
-        recordType: 'pre_import' as const,
-        label: `Pre-import safety backup (${store.workspaces.length} workspaces)`,
-        tabCount: store.workspaces.reduce((acc, w) => acc + w.tabs.length, 0),
-        createdAt: Date.now(),
-        expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000
-      };
+      const current = storeRef.current;
+      const now = Date.now();
+      const preImportRecords =
+        mode === 'replace' && current.workspaces.length > 0
+          ? current.workspaces.slice(0, 12).map((ws) => ({
+              id: createId(),
+              recordType: 'pre_import' as const,
+              label: `Pre-replace backup: "${ws.name}"`,
+              relatedWorkspaceId: ws.id,
+              tabCount: ws.tabs.length,
+              workspace: { ...ws },
+              createdAt: now,
+              expiresAt: now + 7 * 24 * 60 * 60 * 1000
+            }))
+          : [
+              {
+                id: createId(),
+                recordType: 'pre_import' as const,
+                label: `Pre-import checkpoint (${current.workspaces.length} workspaces)`,
+                tabCount: current.workspaces.reduce((acc, w) => acc + w.tabs.length, 0),
+                createdAt: now,
+                expiresAt: now + 7 * 24 * 60 * 60 * 1000
+              }
+            ];
 
       let mergedWorkspaces: Workspace[];
       if (mode === 'replace') {
         mergedWorkspaces = parsed.workspaces;
       } else {
-        const byId = new Map(store.workspaces.map((w) => [w.id, w]));
+        const wsSignature = (ws: Workspace) =>
+          `${ws.name.trim().toLowerCase()}::${ws.tabs
+            .map((t) => normalizeUrlForComparison(t.url))
+            .sort()
+            .join('|')}`;
+        const byId = new Map(current.workspaces.map((w) => [w.id, w]));
+        const sigToId = new Map(current.workspaces.map((w) => [wsSignature(w), w.id]));
         for (const ws of parsed.workspaces) {
-          byId.set(ws.id, ws);
+          const sig = wsSignature(ws);
+          const dupId = !byId.has(ws.id) ? sigToId.get(sig) : undefined;
+          const targetId = dupId ?? ws.id;
+          byId.set(targetId, { ...ws, id: targetId });
+          sigToId.set(sig, targetId);
         }
         mergedWorkspaces = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
       }
 
       let nextStore: ContextStore = {
-        ...store,
+        ...current,
         workspaces: mergedWorkspaces,
-        groupCorrections: parsed.groupCorrections ?? store.groupCorrections,
-        recoveryRecords: [preImportRec, ...store.recoveryRecords].slice(0, 40)
+        groupCorrections: parsed.groupCorrections ?? current.groupCorrections,
+        recoveryRecords: [...preImportRecords, ...current.recoveryRecords].slice(0, 40)
       };
       nextStore = appendActivityEvent(nextStore, {
         eventType: 'backup_imported',
@@ -1394,7 +1428,7 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       showToast(`Imported ${parsed.workspaces.length} workspace(s)`);
       return { ok: true, count: parsed.workspaces.length };
     },
-    [persistStore, showToast, store]
+    [persistStore, showToast]
   );
 
   const wipeAllData = useCallback(async () => {

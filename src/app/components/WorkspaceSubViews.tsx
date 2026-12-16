@@ -375,8 +375,10 @@ export const WorkspaceStudioView: React.FC<{ workspace: Workspace }> = ({ worksp
 };
 
 /* ============================================================================
-   3. Context Map View (Interactive Visual Relationship Graph + Accessible List)
+   3. Context Map View (DEFERRED POST-v1.0.0)
+   Preserved in repository for future release; excluded from v1.0.0 navigation.
    ============================================================================ */
+/** @deprecated Deferred post-v1.0.0 — not exposed in v1.0.0 release UI */
 export const WorkspaceContextMapView: React.FC<{ workspace: Workspace }> = ({ workspace }) => {
   const { liveTabs, openSavedTab } = useContextApp();
   const [accessibleListMode, setAccessibleListMode] = useState(false);

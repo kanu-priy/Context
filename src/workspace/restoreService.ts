@@ -537,68 +537,84 @@ export async function executeJournaledRestore(
       const winKey = layoutMode === 'original_windows' ? (tab.windowGroupIndex ?? 0) : 0;
       let targetWinId = windowMapByGroupIndex.get(winKey);
 
+      const createNewTaskWindow = async () => {
+        const createdWindow = await chrome.windows.create({
+          url: urlCheck.normalizedUrl,
+          focused: windowMapByGroupIndex.size === 0
+        });
+        if (!createdWindow?.id) {
+          throw new Error('Browser could not create a dedicated task window.');
+        }
+        targetWinId = createdWindow.id;
+        windowMapByGroupIndex.set(winKey, targetWinId);
+        if (!currentRun.targetWindowIds.includes(targetWinId)) {
+          currentRun.targetWindowIds.push(targetWinId);
+        }
+
+        const createdTab = createdWindow.tabs?.[0];
+        const createdTabId = createdTab?.id ?? -1;
+        if (tab.pinned && createdTabId > 0) {
+          await chrome.tabs.update(createdTabId, { pinned: true }).catch(() => {});
+        }
+        trackCreatedTab(targetWinId, tab, createdTabId > 0 ? createdTabId : undefined);
+        currentRun.createdTabIds.push({
+          savedTabId: tab.id,
+          browserTabId: createdTabId,
+          windowId: targetWinId,
+          threadId: tab.threadId,
+          pinned: tab.pinned,
+          url: urlCheck.normalizedUrl,
+          title: tab.title,
+          loadingState:
+            createdTab?.status === 'complete'
+              ? 'complete'
+              : createdTab?.status === 'loading'
+                ? 'loading'
+                : 'created',
+          createdAt: Date.now()
+        });
+      };
+
       try {
         if (targetWinId === undefined) {
-          const createdWindow = await chrome.windows.create({
-            url: urlCheck.normalizedUrl,
-            focused: windowMapByGroupIndex.size === 0
-          });
-          if (!createdWindow?.id) {
-            throw new Error('Browser could not create a dedicated task window.');
-          }
-          targetWinId = createdWindow.id;
-          windowMapByGroupIndex.set(winKey, targetWinId);
-          if (!currentRun.targetWindowIds.includes(targetWinId)) {
-            currentRun.targetWindowIds.push(targetWinId);
-          }
-
-          const createdTab = createdWindow.tabs?.[0];
-          const createdTabId = createdTab?.id ?? -1;
-          if (tab.pinned && createdTabId > 0) {
-            await chrome.tabs.update(createdTabId, { pinned: true }).catch(() => {});
-          }
-          trackCreatedTab(targetWinId, tab, createdTabId > 0 ? createdTabId : undefined);
-          currentRun.createdTabIds.push({
-            savedTabId: tab.id,
-            browserTabId: createdTabId,
-            windowId: targetWinId,
-            threadId: tab.threadId,
-            pinned: tab.pinned,
-            url: urlCheck.normalizedUrl,
-            title: tab.title,
-            loadingState:
-              createdTab?.status === 'complete'
-                ? 'complete'
-                : createdTab?.status === 'loading'
-                  ? 'loading'
-                  : 'created',
-            createdAt: Date.now()
-          });
+          await createNewTaskWindow();
         } else {
-          const createdTab = await chrome.tabs.create({
-            windowId: targetWinId,
-            url: urlCheck.normalizedUrl,
-            pinned: tab.pinned,
-            active: false
-          });
-          const createdTabId = createdTab?.id ?? -1;
-          trackCreatedTab(targetWinId, tab, createdTabId > 0 ? createdTabId : undefined);
-          currentRun.createdTabIds.push({
-            savedTabId: tab.id,
-            browserTabId: createdTabId,
-            windowId: targetWinId,
-            threadId: tab.threadId,
-            pinned: tab.pinned,
-            url: urlCheck.normalizedUrl,
-            title: tab.title,
-            loadingState:
-              createdTab?.status === 'complete'
-                ? 'complete'
-                : createdTab?.status === 'loading'
-                  ? 'loading'
-                  : 'created',
-            createdAt: Date.now()
-          });
+          try {
+            const createdTab = await chrome.tabs.create({
+              windowId: targetWinId,
+              url: urlCheck.normalizedUrl,
+              pinned: tab.pinned,
+              active: false
+            });
+            const createdTabId = createdTab?.id ?? -1;
+            trackCreatedTab(targetWinId, tab, createdTabId > 0 ? createdTabId : undefined);
+            currentRun.createdTabIds.push({
+              savedTabId: tab.id,
+              browserTabId: createdTabId,
+              windowId: targetWinId,
+              threadId: tab.threadId,
+              pinned: tab.pinned,
+              url: urlCheck.normalizedUrl,
+              title: tab.title,
+              loadingState:
+                createdTab?.status === 'complete'
+                  ? 'complete'
+                  : createdTab?.status === 'loading'
+                    ? 'loading'
+                    : 'created',
+              createdAt: Date.now()
+            });
+          } catch (createErr) {
+            // If user closed target window mid-restore, open a clean replacement window instead of failing remaining tabs
+            const winStillExists = await chrome.windows?.get?.(targetWinId).catch(() => null);
+            if (!winStillExists) {
+              windowMapByGroupIndex.delete(winKey);
+              targetWinId = undefined;
+              await createNewTaskWindow();
+            } else {
+              throw createErr;
+            }
+          }
         }
       } catch (err) {
         currentRun.failedTabs.push({
@@ -703,7 +719,9 @@ export async function executeJournaledRestore(
           let verifiedGrouped = true;
           if (isChromeExtensionContext() && chrome.tabs?.get) {
             const liveTabInfo = await chrome.tabs.get(created.browserTabId).catch(() => null);
-            if (liveTabInfo && typeof liveTabInfo.groupId === 'number' && liveTabInfo.groupId >= 0) {
+            if (!liveTabInfo || typeof liveTabInfo.groupId !== 'number' || liveTabInfo.groupId < 0) {
+              verifiedGrouped = false;
+            } else {
               verifiedGrouped = liveTabInfo.groupId === created.nativeGroupId;
             }
           }

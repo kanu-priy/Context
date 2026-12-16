@@ -169,7 +169,7 @@ export const PopupApp: React.FC = () => {
           closedTabCount: closableCount
         });
         nextStore = parked.store;
-        // Commit workspace + durable Park operation record before closing tabs
+        // Commit workspace + durable Park operation record before closing tabs; abort close if save fails
         const saved = await saveStore(nextStore);
         setStore(saved);
 
@@ -191,6 +191,12 @@ export const PopupApp: React.FC = () => {
         quickParkAndClose
           ? `Parked "${ws.name}" (${ws.tabs.length} tabs, closed ${parkCount} open tab${parkCount === 1 ? '' : 's'})`
           : `Saved "${ws.name}" (${ws.tabs.length} tabs)`
+      );
+    } catch (err) {
+      setStatusMsg(
+        err instanceof Error
+          ? `Could not save locally (tabs left open safely): ${err.message}`
+          : 'Could not save locally. All open tabs were left untouched.'
       );
     } finally {
       setSaving(false);

@@ -41,6 +41,11 @@ export interface AiEvidenceItem {
   reliability: 'verified' | 'inferred' | 'recommendation';
 }
 
+export interface AiClaim {
+  text: string;
+  citedSourceIds: string[];
+}
+
 export interface AiReentryBrief {
   workspaceId: string;
   generatedAt: number;
@@ -48,7 +53,14 @@ export interface AiReentryBrief {
   whereYouStopped: string;
   whatChanged: string[];
   whatsStillPending: string[];
+  alreadyOpenTabs?: string[];
+  missingSavedTabs?: string[];
+  newlyDetectedRelatedTabs?: string[];
+  importantNotesAndDecisions?: string[];
   suggestedNextAction: string;
+  verifiedFacts?: AiClaim[];
+  interpretations?: AiClaim[];
+  suggestedActions?: AiClaim[];
   evidence: AiEvidenceItem[];
   unavailableNotes?: string[];
   isFallback: boolean;
@@ -58,6 +70,7 @@ export interface AiDraftCapture {
   suggestedName: string;
   whereLeftOff: string;
   nextStep: string;
+  suggestedThreadDescriptions?: Array<{ groupName: string; description: string }>;
   providerUsed: AiProviderMode | 'deterministic';
   isFallback: boolean;
 }
@@ -460,6 +473,7 @@ export interface RestoreResult {
 
 export type NavSection = 'current-tabs' | 'workspaces' | 'recovery' | 'settings';
 
+/** Note: `'map'` is preserved in type union for compatibility; Context Map is deferred post-v1.0.0. */
 export type WorkspaceDetailTab = 'overview' | 'threads' | 'studio' | 'map' | 'checkpoints';
 
 export type BrowserRuntimeMode = 'extension' | 'preview';

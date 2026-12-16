@@ -124,7 +124,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <nav className="landing-links" aria-label="Landing navigation">
             <a href="#before-after" className="landing-link">Why Context</a>
             <a href="#how-it-works" className="landing-link">How it works</a>
-            <a href="#architecture" className="landing-link">Privacy &amp; Craft</a>
+            <a href="#screenshots" className="landing-link">Screenshots</a>
+            <a href="#architecture" className="landing-link">Privacy &amp; AI</a>
+            <a href="#faq" className="landing-link">FAQ</a>
             <a href="#install" className="landing-link">Install</a>
           </nav>
 
@@ -542,11 +544,144 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </p>
           </div>
 
-          <div className="pillar-card">
+            <div className="pillar-card">
             <span className="pillar-icon"><FolderKanban size={20} /></span>
-            <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>Quick toolbar popup + full brief</h3>
+            <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>Park, Undo Park &amp; Drift Reassembly</h3>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              Save a detected tab group straight from the toolbar popup in seconds, or open the calm editorial workspace to organize and review progress.
+              <strong>Park</strong> commits your workspace + checkpoint before closing only those saved tabs—with durable <strong>Undo Park</strong> recovery and live <strong>Fold Drift</strong> reassembly across windows.
+            </p>
+          </div>
+        </div>
+
+        {/* Optional AI vs Zero Collection Trust Grid */}
+        <div
+          style={{
+            marginTop: 28,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+            gap: 18
+          }}
+        >
+          <div className="pillar-card" style={{ background: 'var(--bg-warm)' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 15.5, color: 'var(--accent)' }}>
+              Optional AI (Disabled by default)
+            </h3>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              <li>Core grouping, Drift, Park, and Resume run 100% deterministically offline.</li>
+              <li>Opt in per device using Chrome Built-in AI, self-hosted Ollama, or your own OpenAI/Gemini key.</li>
+              <li>Evidence-backed Re-entry Briefs cite saved note &amp; checkpoint IDs and never overwrite your notes.</li>
+            </ul>
+          </div>
+
+          <div className="pillar-card" style={{ background: 'var(--bg-warm)' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 15.5 }}>
+              What Context does NOT collect
+            </h3>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              <li>No account signup, tracking cookies, analytics IDs, or hidden usage telemetry.</li>
+              <li>No full webpage DOM scraping, form contents, keystrokes, or browser history mining.</li>
+              <li>Incognito tabs and excluded domains are strictly filtered from snapshots and AI prompts.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* Real Build Screenshots */}
+      <section id="screenshots" className="landing-section" style={{ paddingTop: 24 }}>
+        <div className="section-header-center">
+          <div className="eyebrow-pill" style={{ marginBottom: 14 }}>
+            <Chrome size={13} />
+            <span>Captured from Chrome Stable v159 build</span>
+          </div>
+          <h2 className="landing-h2">Real product screens, not concept art</h2>
+          <p className="page-subtitle" style={{ fontSize: 15, lineHeight: 1.6 }}>
+            Every screenshot below is captured from the compiled Manifest V3 extension running live cross-window discovery, restoration preflight, and group verification.
+          </p>
+        </div>
+
+        <div className="screenshots-grid">
+          <figure className="screenshot-card" style={{ margin: 0 }}>
+            <img
+              src="./screenshots/v2-01-live-desk.png"
+              alt="Context Live Desk showing automatic multi-window topic grouping with explanations"
+              className="screenshot-img"
+              loading="lazy"
+            />
+            <figcaption style={{ padding: '14px 16px' }}>
+              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>Live Desk &amp; Explainable Clusters</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                Discovers open tabs across normal Chrome windows automatically, shows why tabs grouped, and preserves locked edits.
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure className="screenshot-card" style={{ margin: 0 }}>
+            <img
+              src="./screenshots/v2-05-resume-preflight.png"
+              alt="Context Resume Preflight modal showing saved threads, duplicate policy, and strategy selection"
+              className="screenshot-img"
+              loading="lazy"
+            />
+            <figcaption style={{ padding: '14px 16px' }}>
+              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>Safe Resume Preflight</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                Choose preserved Chrome Tab Groups, plain tabs, or original window layout—plus exact duplicate handling—before opening a single tab.
+              </div>
+            </figcaption>
+          </figure>
+
+          <figure className="screenshot-card" style={{ margin: 0 }}>
+            <img
+              src="./screenshots/v2-06-resume-verification.png"
+              alt="Context Resume verification report confirming tabs opened in a new window and rebuilt into native tab groups"
+              className="screenshot-img"
+              loading="lazy"
+            />
+            <figcaption style={{ padding: '14px 16px' }}>
+              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>Verified Thread Restoration</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                Reports verified open tabs and rebuilt native Chrome Tab Groups in a clean window without touching unrelated work.
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      {/* FAQ */}
+      <section id="faq" className="landing-section" style={{ paddingTop: 24 }}>
+        <div className="section-header-center">
+          <h2 className="landing-h2">Frequently asked questions</h2>
+          <p className="page-subtitle" style={{ fontSize: 15, lineHeight: 1.6 }}>
+            Clear answers about local storage, Chrome permissions, and daily recovery workflows.
+          </p>
+        </div>
+
+        <div className="faq-grid">
+          <div className="faq-card">
+            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>Do I need an account or subscription?</h3>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              No. Context requires zero login, zero cloud account, and zero database setup. Everything saves locally in your Chrome profile and exports cleanly to JSON anytime.
+            </p>
+          </div>
+
+          <div className="faq-card">
+            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>What is the difference between Save and Park?</h3>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <strong>Save</strong> records your workspace and checkpoint while keeping tabs open. <strong>Park</strong> commits the save first, closes only those selected tabs, and stores a reversible Undo Park record.
+            </p>
+          </div>
+
+          <div className="faq-card">
+            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>How do Drift Detection &amp; Reassembly work?</h3>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              As you keep working across multiple Chrome windows, Context detects live open tabs related to an existing saved workspace so you can Fold drifted tabs into it with one click.
+            </p>
+          </div>
+
+          <div className="faq-card">
+            <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>Does Context replace my New Tab page or require AI?</h3>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              Neither. Your New Tab page stays untouched, and AI stays off by default. Core clustering, notes, checkpoints, Park, and Chrome Tab Group restoration run locally offline.
             </p>
           </div>
         </div>
@@ -558,18 +693,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div>
             <div className="eyebrow-pill" style={{ marginBottom: 12 }}>
               <CheckCircle2 size={13} />
-              <span>Ready to test in Chrome</span>
+              <span>Install in Chrome</span>
             </div>
             <h2 className="landing-h2" style={{ marginBottom: 10 }}>
-              Load Context in under 30 seconds
+              Install Context in Chrome in under 30 seconds
             </h2>
             <p style={{ margin: '0 0 22px', fontSize: 14.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              Explore the interactive preview right here in your browser, or load the compiled Manifest V3 extension from <code>dist/</code> directly into Google Chrome.
+              Download the release ZIP from GitHub or build from source, then load it in Chrome—or explore the live interactive preview first.
             </p>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <a
+                href="https://github.com/kanu-priy/Context/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary landing-cta-lg"
+                style={{ textDecoration: 'none' }}
+              >
+                <Chrome size={16} />
+                Install in Chrome (Release ZIP)
+              </a>
               <button
                 type="button"
-                className="btn btn-primary landing-cta-lg"
+                className="btn landing-cta-lg"
                 onClick={() => onEnterApp('current-tabs')}
               >
                 Launch Interactive Preview
@@ -590,19 +735,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <ol className="install-steps-ol">
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>1</span>
-              <span>Open <code>chrome://extensions</code> in Google Chrome.</span>
+              <span>Unzip the Context release package (or run <code>npm run build</code>).</span>
             </li>
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>2</span>
-              <span>Toggle <strong>Developer mode</strong> on in the top-right corner.</span>
+              <span>Open <code>chrome://extensions</code> and toggle <strong>Developer mode</strong> on.</span>
             </li>
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>3</span>
-              <span>Click <strong>Load unpacked</strong> and select <code>d:\Context\dist</code>.</span>
+              <span>Click <strong>Load unpacked</strong> and select the extracted folder (<code>dist/</code>).</span>
             </li>
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>4</span>
-              <span>Pin <strong>Context</strong> to your toolbar to save &amp; resume real browser tabs.</span>
+              <span>Pin <strong>Context</strong> to your toolbar to save, park &amp; resume real tabs.</span>
             </li>
           </ol>
         </div>
@@ -612,10 +757,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <ContextLeafLogo size={22} />
           <strong style={{ color: 'var(--text-primary)' }}>Context</strong>
-          <span>· Organise. Remember. Resume.</span>
+          <span>· Come back to your work, not just your tabs.</span>
         </div>
-        <div>
-          Local-first Manifest V3 · Zero cloud tracking · Built with React &amp; TypeScript
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          <span>Local-first Manifest V3 · Zero cloud tracking</span>
+          <a href="./privacy.html" style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
+            Privacy Policy
+          </a>
+          <a
+            href="https://github.com/kanu-priy/Context/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}
+          >
+            Feedback &amp; Issues
+          </a>
+          <a
+            href="https://github.com/kanu-priy/Context"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}
+          >
+            GitHub
+          </a>
         </div>
       </footer>
     </div>

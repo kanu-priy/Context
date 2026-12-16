@@ -220,6 +220,20 @@ export const RecoveryPage: React.FC = () => {
       </section>
 
       {/* Section 0: Durable Park History & Undo Park */}
+      {store.parkOperations.length === 0 && (
+        <section style={{ marginBottom: 28 }}>
+          <h2 className="section-label">Parked Tasks &amp; Undo History</h2>
+          <div className="surface-card" style={{ padding: 18 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>No parked tasks yet</div>
+            <p style={{ margin: '0 0 12px 0', fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              When you choose <strong>Park task</strong> while saving from Live Desk or Toolbar Popup, Context commits your Workspace and Checkpoint first, then closes only those saved tabs—storing a durable Undo Park record here so you can reopen them anytime.
+            </p>
+            <button type="button" className="btn btn-sm" onClick={() => setActiveNav('current-tabs')}>
+              Go to Live Desk
+            </button>
+          </div>
+        </section>
+      )}
       {store.parkOperations.length > 0 && (
         <section style={{ marginBottom: 28 }}>
           <h2 className="section-label">Parked Tasks &amp; Undo History</h2>

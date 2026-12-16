@@ -15,6 +15,7 @@ export default defineConfig({
         popup: resolve(__dirname, 'popup.html'),
         sidepanel: resolve(__dirname, 'sidepanel.html'),
         landing: resolve(__dirname, 'landing.html'),
+        privacy: resolve(__dirname, 'privacy.html'),
         background: resolve(__dirname, 'src/background/index.ts')
       },
       output: {

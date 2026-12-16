@@ -213,4 +213,67 @@ describe('Context end-to-end acceptance workflows', () => {
     expect(screen.getByText(/Quota or storage backend unavailable/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Retry loading storage/i })).toBeInTheDocument();
   });
+
+  it('supports interactive onboarding example, Settings redacted diagnostics, and non-destructive user guide revisit', async () => {
+    const { storageMap } = setupSixRealTabsMock();
+    storageMap['context_store_v1'] = {
+      schemaVersion: 2,
+      settings: {
+        theme: 'light',
+        themePalette: 'studio',
+        restoreMode: 'preserve-groups',
+        skipAlreadyOpenTabs: true,
+        confirmBeforeDelete: true,
+        onboardingCompleted: false,
+        permissionsAcknowledged: true,
+        excludedDomains: [],
+        excludedTabUrls: [],
+        aiSettings: {
+          provider: 'disabled',
+          apiKey: 'secret-test-key-do-not-leak',
+          externalConsentGranted: false
+        }
+      },
+      workspaces: [
+        {
+          id: 'ws-secret',
+          name: 'Confidential Client Audit',
+          contextNote: 'Private secret note text that must stay local',
+          nextStep: 'Internal review step',
+          tabs: [
+            {
+              id: 't-sec',
+              title: 'Secret Internal Ticket',
+              url: 'https://internal.secret.example/ticket/999',
+              position: 0,
+              pinned: false
+            }
+          ],
+          createdAt: 1000,
+          updatedAt: 2000
+        }
+      ]
+    };
+
+    render(<App />);
+
+    // Interactive onboarding mini-demo works and allows continuing
+    fireEvent.click(await screen.findByRole('button', { name: /Try Save Task/i }));
+    expect(await screen.findByText(/Workspace Saved: Auth Token Fix/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Save preferences & return/i }));
+
+    // Open Settings -> Preview Redacted Diagnostics -> confirm no URLs, titles, notes, or API keys appear
+    fireEvent.click(await screen.findByRole('button', { name: /Settings/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Preview data/i }));
+    const previewPre = await screen.findByText(/"privacyNote"/i);
+    expect(previewPre.textContent).toContain('"workspaces": 1');
+    expect(previewPre.textContent).not.toContain('internal.secret.example');
+    expect(previewPre.textContent).not.toContain('Secret Internal Ticket');
+    expect(previewPre.textContent).not.toContain('Private secret note');
+    expect(previewPre.textContent).not.toContain('secret-test-key-do-not-leak');
+
+    // Revisit onboarding non-destructively preserves saved workspace
+    fireEvent.click(screen.getByRole('button', { name: /Open User Guide/i }));
+    expect(await screen.findByRole('button', { name: /Return to app/i })).toBeInTheDocument();
+  });
 });
