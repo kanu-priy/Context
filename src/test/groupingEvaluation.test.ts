@@ -276,4 +276,71 @@ describe('Grouping Evaluation Suite (Easy / Difficult / Ambiguous + 18 Special C
       expect(lockedRes.unsortedTabs.some((t) => t.chromeTabId === 1)).toBe(true);
     }
   });
+
+  it('produces meaningful project/activity group names, isolates generic keywords & unrelated repos, and links CI Gmail alerts without Gmail naming', () => {
+    const scenarioTabs: LiveTab[] = [
+      // Example A + D: Cross-window Context Development + CI notification email (must group & name "Context Development", never "Gmail")
+      makeTab(301, { windowId: 1, title: 'acme/context-app: Workspace Recovery', url: 'https://github.com/acme/Context' }),
+      makeTab(302, { windowId: 2, title: 'Issues · acme/Context · Grouping Audit', url: 'https://github.com/acme/Context/issues/128' }),
+      makeTab(303, { windowId: 2, title: 'Actions run #45 · acme/Context', url: 'https://github.com/acme/Context/actions/runs/45' }),
+      makeTab(304, { windowId: 3, title: '[acme/Context] Run failed: Context Production CI - user@gmail.com - Gmail', url: 'https://mail.google.com/mail/u/0/#inbox/msg1' }),
+      makeTab(305, { windowId: 3, title: 'Context Docs — Recovery Architecture', url: 'https://acme.github.io/Context/docs/architecture' }),
+
+      // Example B: Different repo on github.com must stay separate from Context
+      makeTab(306, { windowId: 1, title: 'vercel/next.js: The React Framework', url: 'https://github.com/vercel/next.js' }),
+      makeTab(307, { windowId: 1, title: 'next.js App Router PR · vercel/next.js', url: 'https://github.com/vercel/next.js/pull/701' }),
+
+      // Example C: Generic keywords only ("Context", "Project", "Development") -> MUST remain Unsorted
+      makeTab(308, { windowId: 1, title: 'Context Switching in Modern Team Development', url: 'https://blog.management.example/context-switching' }),
+      makeTab(309, { windowId: 2, title: 'Software Project Development Plan Checklist', url: 'https://articles.workflow.example/project-plan' }),
+
+      // Unrelated Gmail email -> MUST remain Unsorted & not merge with CI alert
+      makeTab(310, { windowId: 3, title: 'Lunch reservation Friday - user@gmail.com - Gmail', url: 'https://mail.google.com/mail/u/0/#inbox/lunch' }),
+
+      // Different LeetCode problem pages -> cleanly grouped as "LeetCode Practice" with calibrated Suggested (medium) confidence
+      makeTab(311, { windowId: 2, title: 'Two Sum - LeetCode', url: 'https://leetcode.com/problems/two-sum/description/' }),
+      makeTab(312, { windowId: 2, title: 'LRU Cache - LeetCode', url: 'https://leetcode.com/problems/lru-cache/description/' }),
+
+      // Single outlier tab that must NOT bridge-merge Next.js and Context
+      makeTab(313, { windowId: 1, title: 'Using Context API cleanly in frontend apps', url: 'https://random-dev.example/context-notes' })
+    ];
+
+    const res = classifyLiveTabs(scenarioTabs);
+
+    const contextGroup = res.groups.find((g) => g.tabs.some((t) => t.chromeTabId === 301));
+    expect(contextGroup).toBeDefined();
+    expect(contextGroup?.name).toBe('Context Development');
+    expect(contextGroup?.confidence).toBe('high');
+    // All 5 Context project artifacts (including cross-window issues/CI/docs + Gmail CI alert) grouped cleanly
+    expect(contextGroup?.tabs.map((t) => t.chromeTabId).sort()).toEqual([301, 302, 303, 304, 305]);
+    expect(contextGroup?.name.toLowerCase()).not.toContain('gmail');
+
+    const nextGroup = res.groups.find((g) => g.tabs.some((t) => t.chromeTabId === 306));
+    expect(nextGroup).toBeDefined();
+    expect(nextGroup?.id).not.toBe(contextGroup?.id);
+    expect(nextGroup?.tabs.map((t) => t.chromeTabId).sort()).toEqual([306, 307]);
+
+    const leetcodeGroup = res.groups.find((g) => g.tabs.some((t) => t.chromeTabId === 311));
+    expect(leetcodeGroup).toBeDefined();
+    expect(leetcodeGroup?.name).toBe('LeetCode Practice');
+    expect(leetcodeGroup?.confidence).toBe('medium');
+
+    // Generic-keyword articles (308, 309), unrelated email (310), and outlier bridge tab (313) stay Unsorted
+    const unsortedIds = res.unsortedTabs.map((t) => t.chromeTabId);
+    expect(unsortedIds).toEqual(expect.arrayContaining([308, 309, 310, 313]));
+
+    // Stability across rediscovery + user rename preservation
+    const refreshed = classifyLiveTabs(scenarioTabs, [], undefined, res);
+    expect(refreshed.groups.find((g) => g.id === contextGroup?.id)?.name).toBe('Context Development');
+
+    if (leetcodeGroup) {
+      const renamedCorr = applyGroupRename(
+        { tabAssignments: {}, renamedSignatures: {}, lockedGroups: [] },
+        leetcodeGroup,
+        'DSA Interview Prep'
+      );
+      const afterRename = classifyLiveTabs(scenarioTabs, [], renamedCorr, res);
+      expect(afterRename.groups.some((g) => g.name === 'DSA Interview Prep' && g.userModified)).toBe(true);
+    }
+  });
 });

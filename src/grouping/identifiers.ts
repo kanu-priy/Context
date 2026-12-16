@@ -6,15 +6,35 @@ export const STOP_WORDS = new Set([
   'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'with',
   'you', 'your', 'page', 'home', 'welcome', 'login', 'logout', 'sign', 'signin',
   'signup', 'app', 'web', 'new', 'tab', 'untitled', 'www', 'com', 'org', 'net',
-  'io', 'co', 'html', 'http', 'https', 'docs', 'google', 'document', 'pdf',
+  'io', 'co', 'html', 'http', 'https', 'google', 'document', 'pdf',
   'example', 'view', 'index', 'overview', 'dashboard', 'portal', 'default',
-  'search', 'watch', 'blob', 'main', 'master', 'tree', 'issues', 'pull',
-  'status', 'github', 'gitlab', 'youtube', 'reddit', 'linkedin', 'medium',
+  'search', 'watch', 'blob', 'main', 'master', 'tree', 'status',
+  'github', 'gitlab', 'youtube', 'reddit', 'linkedin', 'medium',
   'notion', 'spotify', 'figma', 'vercel', 'netlify', 'linear', 'atlassian',
-  'jira', 'articles', 'guide', 'notes', 'summary', 'checklist', 'today',
-  'local', 'developer', 'developers', 'blog', 'support', 'help', 'wiki',
-  'learn', 'reference', 'settings', 'account', 'profile', 'edit', 'share',
-  'draft', 'file', 'design', 'sheet', 'sheets', 'slides', 'tab', 'tabs'
+  'jira', 'bing', 'duckduckgo', 'chatgpt', 'claude', 'perplexity', 'openai',
+  'gmail', 'outlook', 'yahoo', 'mail', 'inbox', 'sent', 'email', 'message',
+  'messages', 'notification', 'notifications', 'unread', 'behalf',
+  'settings', 'account', 'profile', 'edit', 'share', 'draft', 'file',
+  'sheet', 'sheets', 'slides', 'tabs', 'window', 'general', 'mixed', 'other',
+  'session', 'chrome', 'edge', 'browser', 'today', 'local', 'help', 'support'
+]);
+
+/**
+ * Abstract nouns and broad engineering/work words that provide weak corroboration
+ * on their own and must never merge unrelated tasks without stronger evidence.
+ */
+export const GENERIC_TOPIC_WORDS = new Set([
+  'context', 'project', 'projects', 'development', 'developer', 'developers',
+  'engineering', 'software', 'code', 'coding', 'application', 'applications', 'apps',
+  'feature', 'features', 'bug', 'bugs', 'issue', 'issues', 'pull', 'workflow',
+  'workflows', 'preview', 'run', 'runs', 'build', 'review', 'update', 'updated',
+  'strategy', 'plan', 'planning', 'research', 'analysis', 'system', 'systems',
+  'design', 'phase', 'skills', 'ideas', 'list', 'selected', 'study', 'notes',
+  'docs', 'documentation', 'guide', 'guides', 'checklist', 'summary', 'articles',
+  'blog', 'wiki', 'learn', 'reference', 'management', 'team', 'teams', 'modern',
+  'best', 'practices', 'practice', 'work', 'task', 'tasks', 'problems', 'problem',
+  'solution', 'solutions', 'using', 'based', 'full', 'form', 'almost', 'everything',
+  'intelligent', 'frontend', 'backend'
 ]);
 
 export const GENERIC_PORTAL_DOMAINS = new Set([
@@ -45,7 +65,19 @@ export const GENERIC_PORTAL_DOMAINS = new Set([
   'claude.ai',
   'perplexity.ai',
   'gemini.google.com',
-  'openai.com'
+  'openai.com',
+  'outlook.live.com',
+  'outlook.office.com',
+  'mail.yahoo.com',
+  'leetcode.com'
+]);
+
+const MAIL_PORTAL_DOMAINS = new Set([
+  'mail.google.com',
+  'outlook.live.com',
+  'outlook.office.com',
+  'mail.yahoo.com',
+  'proton.me'
 ]);
 
 const MULTI_PART_TLDS = new Set(['co.uk', 'org.uk', 'com.au', 'co.in', 'co.jp', 'github.io', 'vercel.app', 'netlify.app']);
@@ -66,6 +98,7 @@ export interface TabIdentifier {
   kind: EntityKind;
   key: string;
   label: string;
+  displayName?: string;
   /** When set, two tabs having DIFFERENT keys of the same conflictScope signal a conflict */
   conflictScope?: 'repo' | 'gdoc' | 'figma' | 'notion' | 'ai_chat';
 }
@@ -76,10 +109,14 @@ export interface TabFeatures {
   registrableDomain: string;
   isGenericPortal: boolean;
   isSearchEngine: boolean;
+  isMailPage: boolean;
   isAuthPage: boolean;
   isIncompleteMeta: boolean;
   pathScope: string | null;
+  /** High-discriminative topic keywords (excludes STOP_WORDS & GENERIC_TOPIC_WORDS) */
   tokens: Set<string>;
+  /** Low-discriminative generic terms kept for mild corroboration only */
+  genericTokens: Set<string>;
   identifiers: TabIdentifier[];
   identifierKeys: Set<string>;
   workflows: string[];
@@ -93,11 +130,7 @@ interface WorkflowRule {
 const WORKFLOW_RULES: WorkflowRule[] = [
   {
     label: 'technical docs & debugging',
-    patterns: /\b(docs|documentation|api|rfc|spec|issue|pull|commit|debug|error|exception|stack|lifecycle|oauth|pkce|token|mv3|worker|css|animations|npm|pypi|vercel|netlify|railway|cloudflare|docker|kubernetes|supabase)\b/i
-  },
-  {
-    label: 'AI assistants & prompting',
-    patterns: /\b(chatgpt|claude|gemini|perplexity|poe|openai|anthropic|deepseek|copilot|hugging\s*face|prompt)\b/i
+    patterns: /\b(docs|documentation|api|rfc|spec|issue|pull|commit|debug|error|exception|stack|lifecycle|oauth|pkce|token|mv3|worker|css|animations|npm|pypi|vercel|netlify|railway|cloudflare|docker|kubernetes|supabase|react|typescript)\b/i
   },
   {
     label: 'coding practice & DSA',
@@ -109,11 +142,11 @@ const WORKFLOW_RULES: WorkflowRule[] = [
   },
   {
     label: 'academic / research reading',
-    patterns: /\b(arxiv|scholar|paper|study|research|journal|abstract|citation|dataset|report)\b/i
+    patterns: /\b(arxiv|scholar|paper|journal|abstract|citation|dataset|report)\b/i
   },
   {
     label: 'career & recruiting',
-    patterns: /\b(career|careers|intern|internship|job|jobs|apply|application|recruiter|resume|cv|greenhouse|lever|workday|ashby|naukri|internshala|wellfound|hiring|interview|shortlist|assessment)\b/i
+    patterns: /\b(career|careers|intern|internship|job|jobs|apply|application|applications|recruiter|resume|cv|greenhouse|lever|workday|ashby|naukri|internshala|wellfound|hiring|interview|shortlist|assessment)\b/i
   },
   {
     label: 'cloud & deployments',
@@ -138,10 +171,12 @@ const GENERIC_PATH_SEGMENTS = new Set([
   'document', 'spreadsheets', 'presentation', 'watch', 'search', 'login',
   'signin', 'sign-in', 'signup', 'oauth', 'authorize', 'sso', 'dashboard',
   'settings', 'overview', 'home', 'index', 'edit', 'view', 'blob', 'tree',
-  'docs', 'concepts', 'components', 'guides', 'en', 'us', 'v1', 'v2'
+  'docs', 'concepts', 'components', 'guides', 'en', 'us', 'v1', 'v2',
+  'actions', 'runs', 'issues', 'pull', 'pulls', 'mail', 'inbox', 'problems'
 ]);
 
 const TICKET_REGEX = /\b([A-Z]{2,8}-\d{1,6})\b/g;
+const BRACKET_REPO_REGEX = /[[(]([a-zA-Z0-9_.-]{2,40})\/([a-zA-Z0-9_.-]{2,50})[\])]/g;
 
 export function getRegistrableDomain(hostname: string): string {
   const clean = hostname.replace(/^www\./i, '').toLowerCase();
@@ -157,13 +192,17 @@ export function getRegistrableDomain(hostname: string): string {
   return lastTwo;
 }
 
-function addWordTokens(raw: string, out: Set<string>): void {
+function addClassifiedTokens(raw: string, specificOut: Set<string>, genericOut: Set<string>): void {
   const cleaned = raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
   for (const word of cleaned.split(/\s+/)) {
     if (word.length < 3) continue;
     if (/^\d+$/.test(word)) continue;
     if (STOP_WORDS.has(word)) continue;
-    out.add(word);
+    if (GENERIC_TOPIC_WORDS.has(word)) {
+      genericOut.add(word);
+    } else {
+      specificOut.add(word);
+    }
   }
 }
 
@@ -183,6 +222,7 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
 
   const canonicalUrl = normalizeUrlForComparison(tab.url);
   const tokens = new Set<string>();
+  const genericTokens = new Set<string>();
   const identifiers: TabIdentifier[] = [];
   const seenEntityKeys = new Set<string>();
 
@@ -197,6 +237,7 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
   let pathText: string;
   let queryTopicText = '';
   let isSearchEngine = false;
+  let isMailPage = false;
   let isAuthPage = false;
   let pathScope: string | null = null;
 
@@ -207,7 +248,8 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
     pathText = decodeURIComponent(parsed.pathname || '/');
     const segs = pathText.split('/').filter(Boolean);
 
-    // Search Engine detection (extract actual query ?q=... keywords cleanly)
+    isMailPage = MAIL_PORTAL_DOMAINS.has(hostname);
+
     const isGoogleSearch = (hostname === 'google.com' || hostname.startsWith('google.')) && pathText.startsWith('/search');
     const isBingOrDdg = (hostname === 'bing.com' || hostname === 'duckduckgo.com' || hostname === 'search.brave.com');
     if (isGoogleSearch || isBingOrDdg) {
@@ -217,7 +259,6 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
         queryTopicText += ` ${q}`;
       }
     } else {
-      // Extract non-tracking meaningful query values
       for (const [k, v] of parsed.searchParams.entries()) {
         if (TRACKING_QUERY_KEYS.has(k.toLowerCase())) continue;
         if (k.length <= 2 && k !== 'v') continue;
@@ -227,7 +268,6 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
       }
     }
 
-    // Auth / Login / SSO detection
     const lowerPath = pathText.toLowerCase();
     if (
       hostname === 'accounts.google.com' ||
@@ -247,29 +287,62 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
       pushEntity({
         kind: 'ticket',
         key: `ticket:${code.toLowerCase()}`,
-        label: `Issue ${code}`
+        label: `Issue ${code}`,
+        displayName: code
       });
+    }
+
+    // Bracketed [owner/repo] references inside notification / CI / email titles (e.g., "[kanu-priy/Context] Run failed - Gmail")
+    for (const m of tab.title.matchAll(BRACKET_REPO_REGEX)) {
+      const owner = m[1].toLowerCase();
+      const repoRaw = m[2];
+      const repo = repoRaw.toLowerCase();
+      if (!GENERIC_PATH_SEGMENTS.has(owner) && !GENERIC_PATH_SEGMENTS.has(repo)) {
+        pushEntity({
+          kind: 'github_repo',
+          key: `repo:${owner}/${repo}`,
+          label: `Repository ${owner}/${repoRaw}`,
+          displayName: repoRaw,
+          conflictScope: 'repo'
+        });
+      }
     }
 
     if ((hostname === 'github.com' || hostname === 'gitlab.com') && segs.length >= 2) {
       const owner = segs[0].toLowerCase();
-      const repo = segs[1].toLowerCase();
+      const repoRaw = segs[1];
+      const repo = repoRaw.toLowerCase();
       if (!GENERIC_PATH_SEGMENTS.has(owner)) {
         pushEntity({
           kind: 'github_repo',
           key: `repo:${owner}/${repo}`,
-          label: `Repository ${owner}/${repo}`,
+          label: `Repository ${owner}/${repoRaw}`,
+          displayName: repoRaw,
           conflictScope: 'repo'
         });
-        tokens.add(repo);
+        if (!GENERIC_TOPIC_WORDS.has(repo) && !STOP_WORDS.has(repo)) {
+          tokens.add(repo);
+        }
         if ((segs[2] === 'pull' || segs[2] === 'issues') && /^\d+$/.test(segs[3] || '')) {
           pushEntity({
             kind: 'github_item',
             key: `gh_item:${owner}/${repo}#${segs[3]}`,
-            label: `${owner}/${repo}#${segs[3]}`
+            label: `${owner}/${repoRaw}#${segs[3]}`,
+            displayName: `${repoRaw}#${segs[3]}`
           });
         }
       }
+    } else if (hostname.endsWith('.github.io') && segs.length >= 1 && !GENERIC_PATH_SEGMENTS.has(segs[0].toLowerCase())) {
+      const owner = hostname.split('.')[0].toLowerCase();
+      const repoRaw = segs[0];
+      const repo = repoRaw.toLowerCase();
+      pushEntity({
+        kind: 'github_repo',
+        key: `repo:${owner}/${repo}`,
+        label: `Repository ${owner}/${repoRaw}`,
+        displayName: repoRaw,
+        conflictScope: 'repo'
+      });
     } else if (hostname === 'localhost' || hostname === '127.0.0.1') {
       const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
       pushEntity({
@@ -319,19 +392,18 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
       });
     }
 
-    // Documentation site project affinity (e.g. apollographql.com/docs, prisma.io/docs)
     if (!GENERIC_PORTAL_DOMAINS.has(hostname) && segs[0]?.toLowerCase() === 'docs') {
       const docName = registrableDomain.split('.')[0];
       if (docName && docName.length >= 3) {
         pushEntity({
           kind: 'doc_project',
           key: `doc:${docName}`,
-          label: `${docName} documentation`
+          label: `${docName} documentation`,
+          displayName: docName
         });
       }
     }
 
-    // Project pathScope (ignore generic routes)
     if (GENERIC_PORTAL_DOMAINS.has(hostname)) {
       if (
         segs.length >= 2 &&
@@ -346,10 +418,9 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
       pathScope = hostname;
     }
 
-    // Include meaningful non-portal subdomain/host token
     if (!GENERIC_PORTAL_DOMAINS.has(hostname) && hostname !== 'localhost' && hostname !== '127.0.0.1') {
       const hostBase = registrableDomain.split('.')[0];
-      if (hostBase && hostBase.length >= 3 && !STOP_WORDS.has(hostBase)) {
+      if (hostBase && hostBase.length >= 3 && !STOP_WORDS.has(hostBase) && !GENERIC_TOPIC_WORDS.has(hostBase)) {
         tokens.add(hostBase);
       }
     }
@@ -357,7 +428,6 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
     pathText = tab.url;
   }
 
-  // Incomplete metadata detection ("New Tab", "about:blank", bare loading placeholder)
   const cleanTitle = tab.title.trim().toLowerCase();
   const isBareHostTitle = cleanTitle === hostname || cleanTitle === `${hostname}/`;
   const isIncompleteMeta =
@@ -368,16 +438,20 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
     (isBareHostTitle && (!pathText || pathText === '/'));
 
   if (!isAuthPage && !isIncompleteMeta) {
-    // Exclude SERP title suffix "- Google Search" cleanly
-    const normalizedTitle = isSearchEngine
-      ? tab.title.replace(/\s*[-–|]\s*(google search|bing|duckduckgo).*$/i, '')
-      : tab.title;
-    addWordTokens(normalizedTitle, tokens);
-    // Avoid tokenizing opaque IDs in docs.google.com/d/<ID> or figma file hash
-    if (!hostname.endsWith('google.com') && hostname !== 'figma.com') {
-      addWordTokens(pathText, tokens);
+    // Strip email provider & recipient handle suffixes ("- user@gmail.com - Gmail") before tokenizing
+    let normalizedTitle = tab.title;
+    if (isSearchEngine) {
+      normalizedTitle = normalizedTitle.replace(/\s*[-–|]\s*(google search|bing|duckduckgo).*$/i, '');
+    } else if (isMailPage) {
+      normalizedTitle = normalizedTitle
+        .replace(/\s*-\s*[^\s@]+@[^\s@]+\s*-\s*gmail.*$/i, '')
+        .replace(/\s*[-–|]\s*(gmail|outlook).*$/i, '');
     }
-    addWordTokens(queryTopicText, tokens);
+    addClassifiedTokens(normalizedTitle, tokens, genericTokens);
+    if (!hostname.endsWith('google.com') && hostname !== 'figma.com' && !isMailPage) {
+      addClassifiedTokens(pathText, tokens, genericTokens);
+    }
+    addClassifiedTokens(queryTopicText, tokens, genericTokens);
   }
 
   const haystack = `${tab.title} ${tab.url}`;
@@ -391,10 +465,12 @@ export function extractTabFeatures(tab: LiveTab): TabFeatures {
     registrableDomain,
     isGenericPortal: GENERIC_PORTAL_DOMAINS.has(hostname) || GENERIC_PORTAL_DOMAINS.has(registrableDomain),
     isSearchEngine,
+    isMailPage,
     isAuthPage,
     isIncompleteMeta,
     pathScope,
     tokens,
+    genericTokens,
     identifiers,
     identifierKeys: seenEntityKeys,
     workflows

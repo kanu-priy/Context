@@ -94,8 +94,11 @@ export interface PairAffinity {
   hasConflict: boolean;
   conflictReason?: string;
   sharedTokens: string[];
+  sharedGenericTokens: string[];
   sharedWorkflows: string[];
   sharedIdentifiers: string[];
+  sharedRepoDisplayNames: string[];
+  sharedTicketDisplayNames: string[];
   sharedStrongIdentifier: boolean;
   sharedScope: boolean;
   sharedDomainFamily: boolean;
@@ -120,11 +123,20 @@ function scoreTabPair(
   for (const t of fa.tokens) {
     if (fb.tokens.has(t)) sharedTokens.push(t);
   }
+  const sharedGenericTokens: string[] = [];
+  for (const gt of fa.genericTokens) {
+    if (fb.genericTokens.has(gt)) sharedGenericTokens.push(gt);
+  }
 
   const sharedWorkflows = fa.workflows.filter((w) => fb.workflows.includes(w));
-  const sharedIdentifiers = fa.identifiers
-    .filter((id) => fb.identifierKeys.has(id.key))
-    .map((id) => id.label);
+  const sharedIdObjects = fa.identifiers.filter((id) => fb.identifierKeys.has(id.key));
+  const sharedIdentifiers = sharedIdObjects.map((id) => id.label);
+  const sharedRepoDisplayNames = sharedIdObjects
+    .filter((id) => id.kind === 'github_repo' && id.displayName)
+    .map((id) => id.displayName as string);
+  const sharedTicketDisplayNames = sharedIdObjects
+    .filter((id) => id.kind === 'ticket' && id.displayName)
+    .map((id) => id.displayName as string);
 
   const sharedTicket = fa.identifiers.some(
     (id) => id.kind === 'ticket' && fb.identifierKeys.has(id.key)
@@ -243,14 +255,29 @@ function scoreTabPair(
     conflictReason = 'Unrelated web searches';
   }
 
+  if (
+    !hasConflict &&
+    fa.isMailPage &&
+    fb.isMailPage &&
+    !sharedTicket &&
+    !sharedRepo &&
+    sharedTokens.length < 2
+  ) {
+    hasConflict = true;
+    conflictReason = 'Unrelated email threads';
+  }
+
   if (hasConflict) {
     return {
       score: -4.0,
       hasConflict: true,
       conflictReason,
       sharedTokens,
+      sharedGenericTokens,
       sharedWorkflows,
       sharedIdentifiers,
+      sharedRepoDisplayNames,
+      sharedTicketDisplayNames,
       sharedStrongIdentifier: false,
       sharedScope: false,
       sharedDomainFamily: false,
@@ -305,7 +332,7 @@ function scoreTabPair(
     signalCategories++;
   }
 
-  // Title & path meaningful keyword overlap
+  // High-discriminative specific keyword overlap + low-weight generic topic corroboration
   if (sharedTokens.length >= 3) {
     score += 4.6 + Math.min(1.6, (sharedTokens.length - 3) * 0.5);
     signalCategories++;
@@ -313,7 +340,12 @@ function scoreTabPair(
     score += 3.5;
     signalCategories++;
   } else if (sharedTokens.length === 1) {
-    score += 1.3;
+    score += 1.35;
+  }
+
+  if (sharedGenericTokens.length > 0) {
+    // Never allow generic nouns ("context", "project", "development") to carry grouping alone
+    score += Math.min(0.9, sharedGenericTokens.length * 0.35);
   }
 
   if (sharedScope) {
@@ -349,8 +381,13 @@ function scoreTabPair(
     signalCategories++;
   }
 
-  // Workflow match acts strictly as weak supporting evidence (never standalone >= threshold)
-  if (sharedWorkflows.some(isSpecializedSupportingWorkflow) && (sharedTokens.length >= 1 || sharedStrongIdentifier || openerLinked)) {
+  // Coding practice sites sharing 'leetcode' / platform practice activity
+  const isCodingPracticePair =
+    sharedWorkflows.includes('coding practice & DSA') &&
+    (sharedTokens.includes('leetcode') || sharedTokens.includes('hackerrank') || sharedTokens.includes('codeforces'));
+  if (isCodingPracticePair) {
+    score += 1.25;
+  } else if (sharedWorkflows.some(isSpecializedSupportingWorkflow) && (sharedTokens.length >= 1 || sharedStrongIdentifier || openerLinked)) {
     score += 0.9;
   } else if (sharedWorkflows.length > 0 && sharedTokens.length >= 1) {
     score += 0.6;
@@ -383,8 +420,11 @@ function scoreTabPair(
     score,
     hasConflict: false,
     sharedTokens,
+    sharedGenericTokens,
     sharedWorkflows,
     sharedIdentifiers,
+    sharedRepoDisplayNames,
+    sharedTicketDisplayNames,
     sharedStrongIdentifier,
     sharedScope,
     sharedDomainFamily,
@@ -397,25 +437,76 @@ function scoreTabPair(
   };
 }
 
+const DISALLOWED_GROUP_NAME_WORDS = new Set([
+  'chatgpt', 'bing', 'gmail', 'outlook', 'google', 'window', 'general', 'mixed', 'other', 'untitled', 'tab', 'tabs'
+]);
+
+function isLowQualityName(candidate: string): boolean {
+  const words = candidate.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return true;
+  return words.every((w) => DISALLOWED_GROUP_NAME_WORDS.has(w) || /^\d+$/.test(w));
+}
+
+function formatRepoProjectTitle(rawRepo: string): string {
+  // Preserve PascalCase/CamelCase if already capitalized ("Context" -> "Context"), else Title Case hyphen parts
+  if (/^[A-Z]/.test(rawRepo)) {
+    return rawRepo.replace(/[-_]+/g, ' ');
+  }
+  return rawRepo
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map(toTitleCase)
+    .join(' ');
+}
+
 function buildSuggestedName(
   tabs: LiveTab[],
   topTokens: string[],
-  topIdentifiers: string[],
+  topRepoNames: string[],
+  topTicketNames: string[],
   topWorkflow: string | undefined,
-  existingWorkspaces: Workspace[]
+  existingWorkspaces: Workspace[],
+  hasCohesiveNativeTitle: boolean
 ): string {
-  const nativeTitle = tabs.find((t) => t.nativeGroupTitle)?.nativeGroupTitle?.trim();
-  if (nativeTitle) return nativeTitle;
-
-  const ticketId = topIdentifiers.find((id) => id.startsWith('Issue '));
-  const repoId = topIdentifiers.find((id) => id.startsWith('Repository '));
-  if (ticketId) {
-    const suffix = topTokens.filter((tok) => !ticketId.toLowerCase().includes(tok)).slice(0, 2).map(toTitleCase).join(' ');
-    return suffix ? `${ticketId.replace(/^Issue /, '')} · ${suffix}` : ticketId.replace(/^Issue /, '');
+  // 1. Respect cohesive small Chrome native Tab Group names when meaningful
+  if (hasCohesiveNativeTitle) {
+    const nativeTitle = tabs.find((t) => t.nativeGroupTitle)?.nativeGroupTitle?.trim();
+    if (nativeTitle && !isLowQualityName(nativeTitle)) {
+      return nativeTitle;
+    }
   }
-  if (repoId && topTokens.length > 0) {
-    const repoShort = repoId.replace(/^Repository /, '').split('/')[1] || repoId;
-    return `${toTitleCase(repoShort)} · ${toTitleCase(topTokens[0])}`;
+
+  // 2. Active ticket/issue identity (e.g., "ENG-412 · OAuth Refresh")
+  const ticketCode = topTicketNames[0];
+  if (ticketCode) {
+    const suffix = topTokens
+      .filter((tok) => !ticketCode.toLowerCase().includes(tok))
+      .slice(0, 2)
+      .map(toTitleCase)
+      .join(' ');
+    return suffix ? `${ticketCode} · ${suffix}` : `${ticketCode} Task`;
+  }
+
+  // 3. Repository / software project identity (e.g., "Context Development", "Payments · OAuth")
+  const repoDisplay = topRepoNames[0];
+  if (repoDisplay) {
+    const repoTitle = formatRepoProjectTitle(repoDisplay);
+    const repoWordsLower = new Set(repoTitle.toLowerCase().split(/\s+/));
+    const subtopicTokens = topTokens.filter((tok) => !repoWordsLower.has(tok) && !DISALLOWED_GROUP_NAME_WORDS.has(tok));
+    const hasMixedDevArtifacts = tabs.some((t) => {
+      const dom = t.domain.toLowerCase();
+      return dom === 'github.com' || dom === 'gitlab.com' || dom.endsWith('.github.io') || dom.includes('mail.google.com') || t.url.includes('/docs');
+    });
+    if (subtopicTokens.length > 0 && tabs.length <= 3 && !hasMixedDevArtifacts) {
+      return `${repoTitle} · ${toTitleCase(subtopicTokens[0])}`;
+    }
+    return `${repoTitle} Development`;
+  }
+
+  // 4. Activity-grounded workflow identities
+  if (topWorkflow === 'coding practice & DSA') {
+    const leetcodeCount = tabs.filter((t) => t.domain.includes('leetcode')).length;
+    return leetcodeCount >= 2 ? 'LeetCode Practice' : 'Coding Practice';
   }
 
   const workspaceMatch = existingWorkspaces.find((ws) => {
@@ -423,35 +514,45 @@ function buildSuggestedName(
     return topTokens.some((tok) => wsWords.has(tok));
   });
 
-  if (topTokens.length >= 2) {
-    const primary = toTitleCase(topTokens[0]);
-    const secondary = toTitleCase(topTokens[1]);
-    if (topWorkflow === 'career & recruiting') {
-      return `${primary} Role Research`;
-    }
-    return `${primary} ${secondary}`;
+  if (topWorkflow === 'career & recruiting') {
+    const companyTok = topTokens.find((t) => !DISALLOWED_GROUP_NAME_WORDS.has(t));
+    return companyTok ? `${toTitleCase(companyTok)} Job Research` : 'Job Application Research';
   }
-  if (topTokens.length === 1) {
-    const primary = toTitleCase(topTokens[0]);
-    if (topWorkflow === 'travel & trip planning') {
-      return `${primary} Trip Plan`;
-    }
-    if (topWorkflow === 'career & recruiting') {
-      return `${primary} Application`;
-    }
-    return `${primary} Research`;
+
+  if (topWorkflow === 'travel & trip planning') {
+    const destTok = topTokens.find((t) => !DISALLOWED_GROUP_NAME_WORDS.has(t));
+    return destTok ? `${toTitleCase(destTok)} Trip Plan` : 'Travel Planning';
   }
+
+  // 5. Frontend / documentation + dev workflow synthesis
+  const cleanSpecific = topTokens.filter((t) => !DISALLOWED_GROUP_NAME_WORDS.has(t));
+  if (topWorkflow === 'technical docs & debugging' && cleanSpecific.length >= 1) {
+    const primary = toTitleCase(cleanSpecific[0]);
+    if (cleanSpecific.length >= 2 && cleanSpecific[0] !== 'css') {
+      return `${primary} ${toTitleCase(cleanSpecific[1])}`;
+    }
+    return `${primary} Development`;
+  }
+
+  // 6. Specific topic keywords
+  if (cleanSpecific.length >= 2) {
+    return `${toTitleCase(cleanSpecific[0])} ${toTitleCase(cleanSpecific[1])}`;
+  }
+  if (cleanSpecific.length === 1) {
+    return `${toTitleCase(cleanSpecific[0])} Research`;
+  }
+
+  // 7. Existing saved workspace match if topics aligned via saved entity/workspace affinity
   if (workspaceMatch) {
     return workspaceMatch.name;
   }
-  if (repoId) {
-    return repoId.replace(/^Repository /, '');
-  }
+
   if (topWorkflow) {
     return toTitleCase(topWorkflow);
   }
-  const domains = Array.from(new Set(tabs.map((t) => t.domain)));
-  return domains.length === 1 ? `${domains[0]} Session` : 'Related Tabs Group';
+
+  // Neutral honest fallback — never concatenate site domains or "Browser Session"
+  return 'Related Tabs';
 }
 
 function computeSignature(tabs: LiveTab[], topTokens: string[], topIdentifiers: string[]): string {
@@ -963,6 +1064,8 @@ export function classifyLiveTabs(
       const tokenFreq = new Map<string, number>();
       const workflowFreq = new Map<string, number>();
       const identifierFreq = new Map<string, number>();
+      const repoNameFreq = new Map<string, number>();
+      const ticketNameFreq = new Map<string, number>();
       let positiveEdgeCount = 0;
       let totalScore = 0;
       let maxSignalCategories = 0;
@@ -1002,6 +1105,12 @@ export function classifyLiveTabs(
           for (const idLabel of edge.sharedIdentifiers) {
             identifierFreq.set(idLabel, (identifierFreq.get(idLabel) ?? 0) + 1);
           }
+          for (const rName of edge.sharedRepoDisplayNames) {
+            repoNameFreq.set(rName, (repoNameFreq.get(rName) ?? 0) + 1);
+          }
+          for (const tName of edge.sharedTicketDisplayNames) {
+            ticketNameFreq.set(tName, (ticketNameFreq.get(tName) ?? 0) + 1);
+          }
         }
       }
 
@@ -1024,6 +1133,14 @@ export function classifyLiveTabs(
       const topIdentifiers = [...identifierFreq.entries()]
         .sort((a, b) => b[1] - a[1])
         .map(([label]) => label);
+
+      const topRepoNames = [...repoNameFreq.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([r]) => r);
+
+      const topTicketNames = [...ticketNameFreq.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([t]) => t);
 
       const topWorkflow = [...workflowFreq.entries()]
         .sort((a, b) => b[1] - a[1])
@@ -1111,7 +1228,16 @@ export function classifyLiveTabs(
           : `These ${expandedTabs.length} tabs ${windowNote} share strong metadata and browsing context similarity.`;
 
       const name =
-        renamedTitle || buildSuggestedName(expandedTabs, topTokens, topIdentifiers, topWorkflow, existingWorkspaces);
+        renamedTitle ||
+        buildSuggestedName(
+          expandedTabs,
+          topTokens,
+          topRepoNames,
+          topTicketNames,
+          topWorkflow,
+          existingWorkspaces,
+          hasNativeGroup
+        );
 
       builtAutoGroups.push({
         id: stableId,
