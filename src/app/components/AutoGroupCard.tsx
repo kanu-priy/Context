@@ -102,7 +102,7 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-      className={`auto-group-card ${group.locked ? 'is-locked' : ''} ${isInspected ? 'inspected' : ''} ${!expanded ? 'is-collapsed' : ''}`}
+      className={`auto-group-card ${group.locked ? 'is-locked' : ''} ${isInspected ? 'inspected' : ''} ${!expanded ? 'is-collapsed' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
       aria-label={`Group: ${group.name}`}
     >
       <div className="auto-group-header">
@@ -115,6 +115,16 @@ export const AutoGroupCard: React.FC<AutoGroupCardProps> = ({
                   className="input"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveRename();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setNameDraft(group.name);
+                      setRenaming(false);
+                    }
+                  }}
                   aria-label={`Rename ${group.name}`}
                   autoFocus
                 />

@@ -18,6 +18,7 @@ export type ChromeTabGroupColor =
   | 'orange';
 
 export type AiProviderMode =
+  | 'auto'
   | 'disabled'
   | 'chrome_builtin'
   | 'local_ollama'

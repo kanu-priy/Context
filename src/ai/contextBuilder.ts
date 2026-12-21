@@ -168,15 +168,16 @@ export function buildReentryContextPacket(params: {
   // Latest checkpoint & diff
   const latestCp = workspace.checkpoints?.[0];
   if (latestCp) {
+    const cleanCpLabel = sanitizeTitleForAi(latestCp.label);
     const diff = computeCheckpointDiff(latestCp, workspace);
     const changes: string[] = [];
-    if (diff.addedTabs.length > 0) changes.push(`+${diff.addedTabs.length} saved tab(s) added since "${latestCp.label}"`);
+    if (diff.addedTabs.length > 0) changes.push(`+${diff.addedTabs.length} saved tab(s) added since "${cleanCpLabel}"`);
     if (diff.removedTabs.length > 0) changes.push(`-${diff.removedTabs.length} saved tab(s) removed`);
     if (diff.contextNoteChanged || diff.nextStepChanged) changes.push('task notes updated since checkpoint');
     addEvidence({
       id: `cp:${latestCp.id}`,
       sourceType: 'checkpoint_diff',
-      label: `Checkpoint "${latestCp.label}"`,
+      label: `Checkpoint "${cleanCpLabel}"`,
       detail: changes.length > 0 ? changes.join('; ') : 'Matches current saved snapshot cleanly.',
       reliability: 'verified'
     });

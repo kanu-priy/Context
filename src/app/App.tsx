@@ -149,7 +149,9 @@ const ContextShell: React.FC = () => {
           {storageError && (
             <div className="page-container">
               <div className="banner banner-danger" role="alert">
-                <strong>Local storage unavailable:</strong> {storageError}
+                <span>
+                  <strong>Local storage unavailable:</strong> {storageError}
+                </span>
               </div>
             </div>
           )}

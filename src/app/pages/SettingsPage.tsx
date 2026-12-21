@@ -10,7 +10,12 @@ import {
   UiDensity
 } from '../types';
 import { useContextApp } from '../hooks/useContextApp';
-import { AiCapabilityStatus, detectAiCapabilities, runStructuredAiPrompt } from '../../ai/aiProvider';
+import {
+  AiCapabilityStatus,
+  detectAiCapabilities,
+  enableChromeBuiltinModel,
+  runStructuredAiPrompt
+} from '../../ai/aiProvider';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 const THEME_SHOWCASE: Array<{
@@ -82,6 +87,13 @@ export const SettingsPage: React.FC = () => {
   const [domainInput, setDomainInput] = useState('');
   const [aiCap, setAiCap] = useState<AiCapabilityStatus | null>(null);
   const [testingAi, setTestingAi] = useState(false);
+  const [enablingBuiltin, setEnablingBuiltin] = useState(false);
+  const [showAiServicePanel, setShowAiServicePanel] = useState(
+    () =>
+      store.settings.aiSettings.provider === 'local_ollama' ||
+      store.settings.aiSettings.provider === 'byo_openai' ||
+      store.settings.aiSettings.provider === 'byo_gemini'
+  );
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [showDiagnosticsPreview, setShowDiagnosticsPreview] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -151,13 +163,41 @@ export const SettingsPage: React.FC = () => {
     });
   };
 
+  const handleEnableBuiltinAi = async () => {
+    setEnablingBuiltin(true);
+    setAiTestResult(null);
+    try {
+      const outcome = await enableChromeBuiltinModel();
+      const refreshed = await detectAiCapabilities(store.settings.aiSettings);
+      setAiCap(refreshed);
+      setAiTestResult({ ok: outcome.ok, text: outcome.message });
+    } finally {
+      setEnablingBuiltin(false);
+    }
+  };
+
+  const handleDisconnectExternalAi = () => {
+    setAiTestResult(null);
+    void updateSettings({
+      aiSettings: {
+        ...store.settings.aiSettings,
+        provider: 'auto',
+        externalConsentGranted: false,
+        apiKey: '',
+        customModel: ''
+      }
+    });
+    setShowAiServicePanel(false);
+    showToast('Disconnected external AI service. Automatic built-in intelligence remains active.');
+  };
+
   const handleTestAiConnection = async () => {
     const ai = store.settings.aiSettings;
-    if (ai.provider === 'disabled') return;
+    if (ai.provider === 'disabled' || ai.provider === 'auto') return;
     setTestingAi(true);
     setAiTestResult(null);
     try {
-      // Request optional host permission in Chrome MV3 when connecting to local Ollama or BYO cloud APIs
+      // Request optional host permission in Chrome MV3 when connecting to local Ollama or cloud AI services
       if (typeof chrome !== 'undefined' && chrome.permissions?.request) {
         let originPattern: string | null = null;
         if (ai.provider === 'local_ollama') {
@@ -174,14 +214,14 @@ export const SettingsPage: React.FC = () => {
           if (!granted) {
             setAiTestResult({
               ok: false,
-              text: `Host permission for ${originPattern} was denied. Please allow access so Context can reach your selected provider.`
+              text: `Browser permission for ${originPattern} was not granted. Allow access when prompted so Context can connect.`
             });
             return;
           }
         }
       }
 
-      const res = await runStructuredAiPrompt({
+      await runStructuredAiPrompt({
         aiSettings: ai,
         systemPrompt: 'Respond with valid JSON: {"status":"ok"}',
         userPrompt: 'Return {"status":"ok"}',
@@ -189,12 +229,15 @@ export const SettingsPage: React.FC = () => {
       });
       setAiTestResult({
         ok: true,
-        text: `Connected successfully (${res.providerUsed.replace(/_/g, ' ')}). Ready for Re-entry Briefs & Unsorted AI clustering.`
+        text: "Connected cleanly. Context can now enhance your summaries and suggestions when requested."
       });
     } catch (err) {
       setAiTestResult({
         ok: false,
-        text: err instanceof Error ? err.message : 'Could not reach AI provider.'
+        text:
+          err instanceof Error
+            ? err.message
+            : "Couldn't connect to your AI service. Check your connection and settings."
       });
     } finally {
       setTestingAi(false);
@@ -333,126 +376,244 @@ export const SettingsPage: React.FC = () => {
         </div>
       </div>
 
-      <h2 className="section-label">AI Assistant (Optional &amp; Privacy-First)</h2>
+      <h2 className="section-label">AI &amp; Intelligence</h2>
       <div className="settings-group">
         <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <p className="settings-row-desc" style={{ margin: 0 }}>
+            Context helps organize your work and makes it easier to pick up where you left off.
+          </p>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', paddingTop: 4 }}>
             <div>
               <div className="settings-row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Sparkles size={14} color="var(--accent)" />
-                <span>AI Re-entry Brief &amp; Capture Drafts</span>
-                <span className={`pill-status ${aiCap?.readyForInference ? 'active' : ''}`}>
-                  {aiCap?.readyForInference ? 'Ready' : store.settings.aiSettings.provider === 'disabled' ? 'Off (Local Deterministic)' : 'Unavailable'}
-                </span>
+                <span>Smart assistance</span>
+                <span className="pill-status active">On</span>
               </div>
               <p className="settings-row-desc">
-                100% optional. Context runs offline without AI. When enabled, URLs are redacted (tokens stripped), incognito and excluded tabs are omitted, and user notes are never overwritten.
+                Works automatically to organize your browser work and preserve useful context. No setup required.
               </p>
             </div>
-            <select
-              className="select"
-              value={store.settings.aiSettings.provider}
-              onChange={(e) => updateAiSettings({ provider: e.target.value as AiProviderMode })}
-              aria-label="AI provider"
-            >
-              <option value="disabled">Disabled (Deterministic only)</option>
-              <option value="chrome_builtin">Chrome Built-in AI (On-device)</option>
-              <option value="local_ollama">Local Ollama (Self-hosted)</option>
-              <option value="byo_openai">BYO OpenAI API Key (Consent required)</option>
-              <option value="byo_gemini">BYO Gemini API Key (Consent required)</option>
-            </select>
           </div>
 
-          {aiCap?.reason && (
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', background: 'var(--bg-warm)', padding: '7px 10px', borderRadius: 'var(--radius-sm)' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              fontSize: 12,
+              color: 'var(--text-secondary)',
+              background: 'var(--bg-warm)',
+              padding: '8px 11px',
+              borderRadius: 'var(--radius-sm)'
+            }}
+          >
+            <span>
               <Cpu size={12} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              {aiCap.reason}
-            </div>
-          )}
+              {aiCap?.reason ??
+                "Enhanced AI isn't available on this browser. Context's smart features will continue working."}
+            </span>
+            {aiCap?.chromeBuiltinState === 'downloadable' && store.settings.aiSettings.provider !== 'disabled' && (
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={enablingBuiltin}
+                onClick={() => void handleEnableBuiltinAi()}
+              >
+                {enablingBuiltin ? 'Enabling...' : 'Enable browser AI'}
+              </button>
+            )}
+          </div>
+        </div>
 
-          {store.settings.aiSettings.provider === 'local_ollama' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                Ollama Endpoint
-                <input
-                  type="url"
-                  className="input"
-                  style={{ marginTop: 4 }}
-                  placeholder="http://localhost:11434"
-                  value={store.settings.aiSettings.ollamaEndpoint ?? 'http://localhost:11434'}
-                  onChange={(e) => updateAiSettings({ ollamaEndpoint: e.target.value })}
-                />
-              </label>
-              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                Model Name
-                <input
-                  type="text"
-                  className="input"
-                  style={{ marginTop: 4 }}
-                  placeholder="llama3.2"
-                  value={store.settings.aiSettings.ollamaModel ?? 'llama3.2'}
-                  onChange={(e) => updateAiSettings({ ollamaModel: e.target.value })}
-                />
-              </label>
-            </div>
-          )}
-
-          {(store.settings.aiSettings.provider === 'byo_openai' ||
-            store.settings.aiSettings.provider === 'byo_gemini') && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  API Key (kept local on this device)
-                  <input
-                    type="password"
-                    className="input"
-                    style={{ marginTop: 4 }}
-                    placeholder={store.settings.aiSettings.provider === 'byo_openai' ? 'sk-...' : 'AIza...'}
-                    value={store.settings.aiSettings.apiKey ?? ''}
-                    onChange={(e) => updateAiSettings({ apiKey: e.target.value })}
-                  />
-                </label>
-                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Model override (optional)
-                  <input
-                    type="text"
-                    className="input"
-                    style={{ marginTop: 4 }}
-                    placeholder={store.settings.aiSettings.provider === 'byo_openai' ? 'gpt-4o-mini' : 'gemini-2.0-flash'}
-                    value={store.settings.aiSettings.customModel ?? ''}
-                    onChange={(e) => updateAiSettings({ customModel: e.target.value })}
-                  />
-                </label>
+        <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div className="settings-row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span>Enhanced AI assistance</span>
+                {(store.settings.aiSettings.provider === 'byo_openai' ||
+                  store.settings.aiSettings.provider === 'byo_gemini' ||
+                  store.settings.aiSettings.provider === 'local_ollama') && (
+                  <span className={`pill-status ${aiCap?.readyForInference ? 'active' : ''}`}>
+                    {aiCap?.readyForInference ? `Connected · ${aiCap.activeEngineLabel}` : 'Setup needed'}
+                  </span>
+                )}
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-primary)', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  className="tab-checkbox"
-                  checked={store.settings.aiSettings.externalConsentGranted}
-                  onChange={(e) => updateAiSettings({ externalConsentGranted: e.target.checked })}
-                />
-                <span>
-                  I explicitly consent to sending sanitized workspace titles, notes, and token-stripped URLs to this provider when I click Generate or Draft with AI.
-                </span>
-              </label>
+              <p className="settings-row-desc">
+                Get richer summaries and suggestions using an AI service you choose.
+              </p>
             </div>
-          )}
-
-          {store.settings.aiSettings.provider !== 'disabled' && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {(store.settings.aiSettings.provider === 'byo_openai' ||
+                store.settings.aiSettings.provider === 'byo_gemini' ||
+                store.settings.aiSettings.provider === 'local_ollama') && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleDisconnectExternalAi}
+                >
+                  Disconnect AI service
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={testingAi}
-                onClick={() => void handleTestAiConnection()}
+                onClick={() => setShowAiServicePanel((prev) => !prev)}
+                aria-expanded={showAiServicePanel}
               >
-                {testingAi ? 'Testing connection...' : 'Grant host access & test AI connection'}
+                {showAiServicePanel ? 'Hide options' : 'Connect an AI service'}
               </button>
-              {aiTestResult && (
-                <span style={{ fontSize: 12, color: aiTestResult.ok ? 'var(--accent)' : 'var(--danger-text)', fontWeight: 500 }}>
-                  {aiTestResult.text}
-                </span>
+            </div>
+          </div>
+
+          {showAiServicePanel && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                padding: '12px 14px',
+                background: 'var(--bg-warm)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border-subtle)'
+              }}
+            >
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, fontWeight: 600 }}>
+                <span>Assistance mode</span>
+                <select
+                  className="select"
+                  value={store.settings.aiSettings.provider}
+                  onChange={(e) => updateAiSettings({ provider: e.target.value as AiProviderMode })}
+                  aria-label="AI assistance mode"
+                >
+                  <option value="auto">Automatic (Built-in smart features + browser AI when available)</option>
+                  <option value="disabled">Built-in smart features only (Never use external or browser AI)</option>
+                  <option value="local_ollama">Local AI app on this computer (Ollama)</option>
+                  <option value="byo_openai">OpenAI (Your own API key)</option>
+                  <option value="byo_gemini">Google Gemini (Your own API key)</option>
+                </select>
+              </label>
+
+              {store.settings.aiSettings.provider === 'local_ollama' && (
+                <>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    Runs against Ollama directly on your own computer. Your tab titles and notes stay on this machine, requires Ollama installed locally, and needs no API key or billing.
+                  </p>
+                  <div className="settings-two-col">
+                    <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Local Ollama address
+                      <input
+                        type="url"
+                        className="input"
+                        style={{ marginTop: 4 }}
+                        placeholder="http://localhost:11434"
+                        value={store.settings.aiSettings.ollamaEndpoint ?? 'http://localhost:11434'}
+                        onChange={(e) => updateAiSettings({ ollamaEndpoint: e.target.value })}
+                      />
+                    </label>
+                    <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Model name
+                      <input
+                        type="text"
+                        className="input"
+                        style={{ marginTop: 4 }}
+                        placeholder="llama3.2"
+                        value={store.settings.aiSettings.ollamaModel ?? 'llama3.2'}
+                        onChange={(e) => updateAiSettings({ ollamaModel: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                </>
               )}
+
+              {(store.settings.aiSettings.provider === 'byo_openai' ||
+                store.settings.aiSettings.provider === 'byo_gemini') && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--text-secondary)',
+                      lineHeight: 1.55,
+                      background: 'var(--bg-surface)',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-subtle)'
+                    }}
+                  >
+                    <strong style={{ color: 'var(--text-primary)' }}>Before you connect this service:</strong>
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      <li><strong>What it does:</strong> Writes smoother task capture notes, resume summaries, and Unsorted group ideas.</li>
+                      <li><strong>What may be shared:</strong> Only cleaned tab titles, web addresses with secrets removed, and your saved notes — never full webpage contents, browsing history, incognito tabs, or excluded domains.</li>
+                      <li><strong>Privacy &amp; charges:</strong> Selected metadata leaves your device directly to this provider only when you use those actions, requires your own API key, and may incur usage charges on your account.</li>
+                    </ul>
+                  </div>
+                  <div className="settings-two-col">
+                    <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Your API key (stored only on this device)
+                      <input
+                        type="password"
+                        className="input"
+                        style={{ marginTop: 4 }}
+                        placeholder={store.settings.aiSettings.provider === 'byo_openai' ? 'sk-...' : 'AIza...'}
+                        value={store.settings.aiSettings.apiKey ?? ''}
+                        onChange={(e) => updateAiSettings({ apiKey: e.target.value })}
+                      />
+                    </label>
+                    <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Model name (optional)
+                      <input
+                        type="text"
+                        className="input"
+                        style={{ marginTop: 4 }}
+                        placeholder={store.settings.aiSettings.provider === 'byo_openai' ? 'gpt-4o-mini' : 'gemini-2.0-flash'}
+                        value={store.settings.aiSettings.customModel ?? ''}
+                        onChange={(e) => updateAiSettings({ customModel: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-primary)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      className="tab-checkbox"
+                      checked={store.settings.aiSettings.externalConsentGranted}
+                      onChange={(e) => updateAiSettings({ externalConsentGranted: e.target.checked })}
+                    />
+                    <span>
+                      I agree to send cleaned tab titles, token-stripped links, and task notes to this service when I generate summaries or drafts.
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {(store.settings.aiSettings.provider === 'local_ollama' ||
+                store.settings.aiSettings.provider === 'byo_openai' ||
+                store.settings.aiSettings.provider === 'byo_gemini') && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={testingAi}
+                    onClick={() => void handleTestAiConnection()}
+                  >
+                    {testingAi ? 'Checking connection...' : 'Allow access & test connection'}
+                  </button>
+                  {aiTestResult && (
+                    <span style={{ fontSize: 12, color: aiTestResult.ok ? 'var(--accent)' : 'var(--danger-text)', fontWeight: 500 }}>
+                      {aiTestResult.text}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {(store.settings.aiSettings.provider === 'auto' ||
+                store.settings.aiSettings.provider === 'disabled') &&
+                aiTestResult && (
+                  <span style={{ fontSize: 12, color: aiTestResult.ok ? 'var(--accent)' : 'var(--danger-text)', fontWeight: 500 }}>
+                    {aiTestResult.text}
+                  </span>
+                )}
             </div>
           )}
         </div>
@@ -507,11 +668,11 @@ export const SettingsPage: React.FC = () => {
                 Domains listed here are kept out of automatic topic grouping.
               </p>
             </div>
-            <form onSubmit={handleAddExcludedDomain} style={{ display: 'flex', gap: 6 }}>
+            <form onSubmit={handleAddExcludedDomain} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <input
                 type="text"
                 className="input"
-                style={{ width: 190, padding: '6px 10px', fontSize: 12.5 }}
+                style={{ width: '100%', maxWidth: 190, flex: '1 1 150px', padding: '6px 10px', fontSize: 12.5 }}
                 placeholder="e.g., mail.google.com"
                 value={domainInput}
                 onChange={(e) => setDomainInput(e.target.value)}

@@ -644,9 +644,7 @@ export const CurrentTabsPage: React.FC = () => {
                           <Sparkles size={12} />
                           {organizingUnsorted
                             ? 'Organizing...'
-                            : store.settings.aiSettings.provider !== 'disabled'
-                              ? `Auto-organize ${grouping.unsortedTabs.length} tabs (AI)`
-                              : `Organize ${grouping.unsortedTabs.length} tabs`}
+                            : `Organize ${grouping.unsortedTabs.length} tabs`}
                         </button>
                       )}
                     </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Bookmark, Flag, Layers, Sparkles, X } from 'lucide-react';
 import { AiSettings, AutoGroup, LiveTab, Workspace } from '../types';
-import { generateAiCaptureDraft } from '../../ai/aiService';
+import { formatAiSourceLabel, generateAiCaptureDraft } from '../../ai/aiService';
 import { buildDeterministicCaptureDraft } from '../../workspace/workspaceService';
 import { validateSafeUrl } from '../../utils/url';
 import { TabRow } from './TabRow';
@@ -98,7 +98,7 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
       if (res.suggestedThreadDescriptions?.length) {
         setThreadDescriptions(res.suggestedThreadDescriptions);
       }
-      setDraftHint(`Auto-drafted via ${res.providerUsed.replace(/_/g, ' ')} — edit anything anytime.`);
+      setDraftHint(`Auto-drafted with ${formatAiSourceLabel(res.providerUsed)} — edit anything anytime.`);
     });
 
     return () => {
@@ -147,8 +147,8 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
         }
         setDraftHint(
           res.isFallback
-            ? 'AI provider unavailable — applied local deterministic draft (user-edited fields preserved).'
-            : `Drafted via ${res.providerUsed.replace(/_/g, ' ')} from sanitized metadata.`
+            ? "Using Context's built-in assistance — your edits are preserved."
+            : `Drafted with ${formatAiSourceLabel(res.providerUsed)} from cleaned tab info.`
         );
       } else {
         const det = await generateAiCaptureDraft({
@@ -164,7 +164,7 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
         if (det.suggestedThreadDescriptions?.length) {
           setThreadDescriptions(det.suggestedThreadDescriptions);
         }
-        setDraftHint('Prefilled from local tab titles and entities (AI disabled).');
+        setDraftHint("Prefilled using Context's built-in smart assistance.");
       }
     } finally {
       setDraftingAi(false);

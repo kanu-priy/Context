@@ -123,16 +123,18 @@
         You may exclude specific domains or individual URLs at any time in Live Desk or Settings.
       </p>
 
-      <h2>4. Optional AI Assistance (Disabled by Default)</h2>
+      <h2>4. Automatic Smart Assistance &amp; Optional Connected AI</h2>
       <p>
-        All core Context features run offline with deterministic local rules. If you explicitly choose
-        an optional AI provider in Settings (Chrome Built-in AI, self-hosted Local Ollama, or your own
-        OpenAI/Gemini API key):
+        Context&rsquo;s built-in intelligence runs locally on your device by default with zero
+        network calls. When supported on your device, Context can automatically use your browser&rsquo;s
+        built-in on-device AI model locally as well. If you explicitly choose to connect Ollama or your
+        own external AI service in Settings:
       </p>
       <ul>
-        <li>Cloud providers (OpenAI / Gemini via your own API key) require your explicit API key, explicit consent checkbox, and Chrome optional host permission grant. Only redacted tab titles, redacted URLs, saved workspace notes, and checkpoint summaries for the requested action are sent to your chosen provider API.</li>
-        <li>Full webpage DOM content, incognito tabs, restricted pages, and excluded domains/URLs are never scraped or included in any prompt.</li>
-        <li>Sensitive query keys (e.g., tokens, auth, code, passwords), URL fragments, credentials, emails, and JWT/bearer path secrets are redacted locally before any prompt is built.</li>
+        <li>External cloud services (OpenAI / Google Gemini via your own API key) stay completely off unless you enter your own key, accept the in-product disclosure, and grant Chrome&rsquo;s optional host permission.</li>
+        <li>Only cleaned tab titles, token-stripped web addresses, saved notes, and checkpoint summaries for the requested action are sent directly to your chosen provider.</li>
+        <li>Full webpage contents, incognito tabs, restricted pages, and excluded domains/URLs are never scraped or included in any prompt.</li>
+        <li>Sensitive query keys (e.g., tokens, auth, code, passwords), URL fragments, credentials, emails, and JWT/bearer path secrets are stripped locally before any prompt is built.</li>
       </ul>
 
       <h2>5. Your Data Controls (Export &amp; Deletion)</h2>

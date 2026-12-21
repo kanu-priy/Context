@@ -25,7 +25,7 @@ import { createId } from '../utils/id';
 import { isSafeFaviconUrl, validateSafeUrl } from '../utils/url';
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
-  provider: 'disabled',
+  provider: 'auto',
   externalConsentGranted: false,
   ollamaEndpoint: 'http://localhost:11434',
   ollamaModel: 'llama3.2'
@@ -275,12 +275,14 @@ function sanitizeAiSettings(raw: unknown): AiSettings {
   const obj = raw as Record<string, unknown>;
   const providerRaw = obj.provider;
   const provider: AiProviderMode =
+    providerRaw === 'auto' ||
+    providerRaw === 'disabled' ||
     providerRaw === 'chrome_builtin' ||
     providerRaw === 'local_ollama' ||
     providerRaw === 'byo_openai' ||
     providerRaw === 'byo_gemini'
       ? providerRaw
-      : 'disabled';
+      : 'auto';
   return {
     provider,
     externalConsentGranted: Boolean(obj.externalConsentGranted),

@@ -225,7 +225,7 @@ export const OnboardingPage: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
             <Sparkles size={13} color="var(--accent)" style={{ marginTop: 2, flexShrink: 0 }} />
             <span>
-              <strong>Optional AI is OFF by default:</strong> Context runs 100% deterministically offline. You can keep AI disabled forever, or optionally enable local Chrome AI / Ollama / BYO key later in Settings with explicit consent.
+              <strong>Smart assistance runs locally by default:</strong> Context automatically organizes your tabs and drafts helpful notes on your device with no API key or account. External AI services stay off unless you choose to connect one in Settings.
             </span>
           </div>
         </div>

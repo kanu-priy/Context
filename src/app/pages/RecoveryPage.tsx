@@ -278,7 +278,9 @@ export const RecoveryPage: React.FC = () => {
 
       {importError && (
         <div className="banner banner-danger" role="alert">
-          <strong>Import failed:</strong> {importError}
+          <span>
+            <strong>Import failed:</strong> {importError}
+          </span>
         </div>
       )}
 

@@ -199,6 +199,16 @@ export const WorkspaceDetailPage: React.FC<WorkspaceDetailPageProps> = ({ worksp
                 className="input"
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && nameDraft.trim() && !saving) {
+                    e.preventDefault();
+                    void handleSaveChanges();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setNameDraft(workspace.name);
+                    setEditingTitle(false);
+                  }
+                }}
                 aria-label="Workspace name"
                 autoFocus
               />

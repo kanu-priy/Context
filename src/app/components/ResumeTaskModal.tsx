@@ -30,7 +30,7 @@ import {
   SavedTab
 } from '../types';
 import { useContextApp } from '../hooks/useContextApp';
-import { generateReentryBrief } from '../../ai/aiService';
+import { formatAiSourceLabel, generateReentryBrief } from '../../ai/aiService';
 import { focusLiveChromeTab } from '../../browser/chromeClient';
 import { inspectRestorePreflight } from '../../workspace/restoreService';
 import { formatAbsoluteTime } from '../../utils/time';
@@ -422,7 +422,7 @@ const ResumeTaskModalInner: React.FC<{
                         <Sparkles size={13} color="var(--accent)" />
                         <span>Re-entry Brief</span>
                         <span className="evidence-badge verified">
-                          {reentryBrief.isFallback ? 'Verified Local Summary' : `AI: ${reentryBrief.providerUsed}`}
+                          {reentryBrief.isFallback ? 'Built-in smart summary' : formatAiSourceLabel(reentryBrief.providerUsed)}
                         </span>
                       </div>
                       <div style={{ display: 'flex', gap: 6 }}>
@@ -484,7 +484,7 @@ const ResumeTaskModalInner: React.FC<{
 
                     {reentryBrief.interpretations && reentryBrief.interpretations.length > 0 && (
                       <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                        <strong style={{ color: 'var(--amber)' }}>AI Interpretation: </strong>
+                        <strong style={{ color: 'var(--amber)' }}>Suggested context: </strong>
                         {reentryBrief.interpretations.map((i) => i.text).join(' · ')}
                       </div>
                     )}

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ContextStore, LiveTab, ParkOperation, Workspace } from '../app/types';
 import {
+  checkIncognitoAccess,
   closeSpecificLiveTabs,
   isChromeExtensionContext,
   openFullWorkspaceApp,
@@ -23,7 +24,7 @@ import {
 import { resolveThemeMode } from '../app/hooks/useContextApp';
 import { suggestTabGroups } from '../grouping/similarity';
 import { createEmptyStore } from '../storage/schema';
-import { loadStore, saveStore } from '../storage/storageService';
+import { loadStore, saveStore, subscribeStoreSync } from '../storage/storageService';
 import {
   addWorkspaceToStore,
   buildDeterministicCaptureDraft,
@@ -54,36 +55,57 @@ export const PopupApp: React.FC = () => {
   const [undoingPark, setUndoingPark] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
+    let active = true;
+    const runSync = async () => {
       try {
         const loaded = await loadStore();
-        if (cancelled) return;
+        if (!active) return;
         setStore(loaded);
         document.documentElement.setAttribute('data-palette', loaded.settings.themePalette);
         document.documentElement.setAttribute('data-theme', resolveThemeMode(loaded.settings.theme));
         document.documentElement.setAttribute('data-density', loaded.settings.uiDensity ?? 'comfortable');
 
-        try {
-          const tabRes = await queryCurrentTabs(loaded.settings.excludedDomains, {
-            includeIncognito: loaded.settings.incognitoOptIn,
-            includeContextSurface: loaded.settings.showContextTabInLiveDesk
-          });
-          if (!cancelled) {
-            setLiveTabs(tabRes.tabs);
-          }
-        } catch (err) {
-          if (err instanceof PermissionDeniedError && !cancelled) {
-            setPermissionDenied(true);
+        if (!loaded.settings.discoveryPaused) {
+          try {
+            const incog = await checkIncognitoAccess();
+            const tabRes = await queryCurrentTabs(loaded.settings.excludedDomains, {
+              includeIncognito: loaded.settings.incognitoOptIn && incog !== false,
+              includeContextSurface: loaded.settings.showContextTabInLiveDesk
+            });
+            if (active) {
+              setLiveTabs(tabRes.tabs);
+              setPermissionDenied(false);
+            }
+          } catch (err) {
+            if (err instanceof PermissionDeniedError && active) {
+              setPermissionDenied(true);
+            }
           }
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (active) setLoading(false);
       }
-    })();
+    };
+
+    void runSync();
+    const unsub = subscribeStoreSync(() => void runSync());
+    if (typeof chrome !== 'undefined' && chrome.tabs?.onUpdated) {
+      const bump = () => void runSync();
+      chrome.tabs.onCreated.addListener(bump);
+      chrome.tabs.onRemoved.addListener(bump);
+      chrome.tabs.onUpdated.addListener(bump);
+      return () => {
+        active = false;
+        unsub();
+        chrome.tabs.onCreated.removeListener(bump);
+        chrome.tabs.onRemoved.removeListener(bump);
+        chrome.tabs.onUpdated.removeListener(bump);
+      };
+    }
 
     return () => {
-      cancelled = true;
+      active = false;
+      unsub();
     };
   }, []);
 

@@ -10,10 +10,41 @@ import {
 } from '../app/types';
 import { buildDeterministicCaptureDraft } from '../workspace/workspaceService';
 import { extractDomain } from '../utils/url';
-import { runStructuredAiPrompt } from './aiProvider';
+import { hasChromeLanguageModelApi, runStructuredAiPrompt } from './aiProvider';
 import { buildCaptureContextPacket, buildReentryContextPacket, ReentryContextPacket } from './contextBuilder';
 import { filterAuthorizedLiveTabs, sanitizeTitleForAi, sanitizeUrlForAi } from './privacyFilter';
 import { validateAiCaptureResponse, validateAiReentryResponse } from './validation';
+
+/**
+ * Formats an internal AI source enum into calm, plain-English UI attribution.
+ */
+export function formatAiSourceLabel(
+  providerUsed: AiSettings['provider'] | 'deterministic',
+  isFallback = false
+): string {
+  if (isFallback || providerUsed === 'deterministic' || providerUsed === 'disabled') {
+    return 'Built-in smart assistance';
+  }
+  switch (providerUsed) {
+    case 'auto':
+    case 'chrome_builtin':
+      return 'On-device AI';
+    case 'local_ollama':
+      return 'Local AI (Ollama)';
+    case 'byo_openai':
+      return 'OpenAI';
+    case 'byo_gemini':
+      return 'Google Gemini';
+    default:
+      return 'Built-in smart assistance';
+  }
+}
+
+function shouldSkipGenerativeCall(aiSettings: AiSettings): boolean {
+  if (aiSettings.provider === 'disabled') return true;
+  if (aiSettings.provider === 'auto' && !hasChromeLanguageModelApi()) return true;
+  return false;
+}
 
 const reentryCache = new Map<string, { brief: AiReentryBrief; cachedAt: number }>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -133,7 +164,7 @@ export async function generateReentryBrief(params: {
 
   const deterministic = buildDeterministicReentryBrief(packet);
 
-  if (aiSettings.provider === 'disabled') {
+  if (shouldSkipGenerativeCall(aiSettings)) {
     return deterministic;
   }
 
@@ -145,9 +176,11 @@ export async function generateReentryBrief(params: {
   ].join(' ');
 
   const userPrompt = JSON.stringify({
-    workspaceName: packet.workspaceName,
+    workspaceName: sanitizeTitleForAi(packet.workspaceName),
     status: packet.status,
-    latestCheckpointLabel: packet.latestCheckpointLabel,
+    latestCheckpointLabel: packet.latestCheckpointLabel
+      ? sanitizeTitleForAi(packet.latestCheckpointLabel)
+      : null,
     evidenceCatalog: packet.evidenceCatalog,
     openTabsNow: packet.openTabSummaries,
     missingSavedTabs: packet.missingTabSummaries,
@@ -198,7 +231,7 @@ export async function generateAiCaptureDraft(params: {
     isFallback: true
   };
 
-  if (params.aiSettings.provider === 'disabled' || params.tabs.length === 0) {
+  if (shouldSkipGenerativeCall(params.aiSettings) || params.tabs.length === 0) {
     return deterministic;
   }
 
@@ -292,7 +325,7 @@ export function buildDeterministicUnsortedClusters(tabs: LiveTab[]): UnsortedClu
   const leftoverByDomain = new Map<string, LiveTab[]>();
 
   for (const tab of tabs) {
-    const haystack = `${tab.domain} ${tab.title}`;
+    const haystack = `${extractDomain(tab.url)} ${tab.domain} ${tab.title}`;
     const appRule = KNOWN_APP_TOPICS.find((r) => r.match.test(haystack));
     if (appRule) {
       const entry = buckets.get(appRule.name) ?? { reason: appRule.reason, tabs: [] };
@@ -355,7 +388,7 @@ export async function suggestUnsortedClusters(params: {
   if (authorized.length < 2) return [];
 
   const deterministic = buildDeterministicUnsortedClusters(authorized);
-  if (params.aiSettings.provider === 'disabled') {
+  if (shouldSkipGenerativeCall(params.aiSettings)) {
     return deterministic;
   }
 

@@ -357,9 +357,16 @@ describe('Schema Migration, Storage Failure & Restore Reliability Audit', () => 
     expect(migrated.schemaVersion).toBe(2);
     expect(migrated.workspaces).toHaveLength(1);
     expect(migrated.workspaces[0].status).toBe('active');
-    expect(migrated.settings.aiSettings.provider).toBe('disabled');
+    expect(migrated.settings.aiSettings.provider).toBe('auto');
     expect(migrated.restoreRuns).toEqual([]);
     expect(migrated.parkOperations).toEqual([]);
+
+    const preservedDisabled = migrateAndValidateStore({
+      ...v1Raw,
+      schemaVersion: 2,
+      settings: { aiSettings: { provider: 'disabled', externalConsentGranted: false } }
+    });
+    expect(preservedDisabled.settings.aiSettings.provider).toBe('disabled');
   });
 
   it('halts restore cleanly if journal persist fails and never falsely marks closed tab as grouped', async () => {

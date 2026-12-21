@@ -6,6 +6,7 @@
 
 :root,
 [data-palette='studio'] {
+  color-scheme: light;
   /* Palette 1: STUDIO (Default — Warm Architectural Paper & Forest Ink) */
   --bg-canvas: #F7F5F0;
   --bg-surface: #FFFFFF;
@@ -86,6 +87,7 @@
 
 [data-palette='studio'][data-theme='dark'],
 [data-theme='dark'] {
+  color-scheme: dark;
   --bg-canvas: #131513;
   --bg-surface: #1B1E1B;
   --bg-warm: #222622;
@@ -139,6 +141,7 @@
    Palette 2: ORBIT (Spatial Observatory — Cool Slate & Cobalt Meridian)
    ===================================================================== */
 [data-palette='orbit'][data-theme='light'] {
+  color-scheme: light;
   --bg-canvas: #F3F6FA;
   --bg-surface: #FFFFFF;
   --bg-warm: #E9EFF7;
@@ -188,6 +191,7 @@
 }
 
 [data-palette='orbit'][data-theme='dark'] {
+  color-scheme: dark;
   --bg-canvas: #0C111A;
   --bg-surface: #131B29;
   --bg-warm: #192437;
@@ -239,6 +243,7 @@
    Palette 3: GREENHOUSE (Botanical Calm — Sage Linen & Terracotta Clay)
    ===================================================================== */
 [data-palette='greenhouse'][data-theme='light'] {
+  color-scheme: light;
   --bg-canvas: #F4F7F2;
   --bg-surface: #FCFDFB;
   --bg-warm: #E7EFE5;
@@ -277,6 +282,7 @@
 }
 
 [data-palette='greenhouse'][data-theme='dark'] {
+  color-scheme: dark;
   --bg-canvas: #101712;
   --bg-surface: #17211A;
   --bg-warm: #1F2C23;
@@ -318,6 +324,7 @@
    Palette 4: ARCHIVE (Editorial Press — Cream Parchment & Vermilion Seal)
    ===================================================================== */
 [data-palette='archive'][data-theme='light'] {
+  color-scheme: light;
   --bg-canvas: #FAF6EE;
   --bg-surface: #FFFDF9;
   --bg-warm: #F1EADD;
@@ -357,6 +364,7 @@
 }
 
 [data-palette='archive'][data-theme='dark'] {
+  color-scheme: dark;
   --bg-canvas: #161310;
   --bg-surface: #201C18;
   --bg-warm: #2A241F;
