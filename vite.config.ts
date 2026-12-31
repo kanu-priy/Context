@@ -1,9 +1,37 @@
-import { defineConfig } from 'vite';
+import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 
+function vercelWebAnalyticsPlugin(): Plugin {
+  return {
+    name: 'vercel-web-analytics-web-only',
+    transformIndexHtml(html, ctx) {
+      // Only inject on hosted Vercel web builds; keep Chrome Extension MV3 ZIP strictly local & CSP-clean
+      if (!process.env.VERCEL) return html;
+      const filename = ctx.filename.replace(/\\/g, '/');
+      if (
+        !filename.endsWith('/landing.html') &&
+        !filename.endsWith('/index.html') &&
+        !filename.endsWith('/privacy.html')
+      ) {
+        return html;
+      }
+      return {
+        html,
+        tags: [
+          {
+            tag: 'script',
+            attrs: { defer: true, src: '/_vercel/insights/script.js' },
+            injectTo: 'body'
+          }
+        ]
+      };
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), vercelWebAnalyticsPlugin()],
   base: './',
   build: {
     outDir: 'dist',
