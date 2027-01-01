@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Chrome,
   Compass,
+  Download,
   FolderKanban,
   Layers,
   Lock,
@@ -693,25 +694,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div>
             <div className="eyebrow-pill" style={{ marginBottom: 12 }}>
               <CheckCircle2 size={13} />
-              <span>Install in Chrome</span>
+              <span>Download &amp; Install</span>
             </div>
             <h2 className="landing-h2" style={{ marginBottom: 10 }}>
-              Install Context in Chrome in under 30 seconds
+              Download &amp; use Context in under 30 seconds
             </h2>
             <p style={{ margin: '0 0 22px', fontSize: 14.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-              Download the release ZIP from GitHub or build from source, then load it in Chrome—or explore the live interactive preview first.
+              Works on Google Chrome and Microsoft Edge. Download the free local-first extension ZIP, unzip it, and load it—no signup, no account needed.
             </p>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              <a
-                href="https://github.com/kanu-priy/Context/releases"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-primary landing-cta-lg"
-                style={{ textDecoration: 'none' }}
-              >
-                <Chrome size={16} />
-                Install in Chrome (Release ZIP)
-              </a>
+              {typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? (
+                <a
+                  href="./downloads/context-extension-v1.0.0.zip"
+                  download="context-extension-v1.0.0.zip"
+                  className="btn btn-primary landing-cta-lg"
+                  style={{ textDecoration: 'none' }}
+                  onClick={() => {
+                    (window as Window & { va?: (action: string, name: string) => void }).va?.(
+                      'event',
+                      'download_extension_zip'
+                    );
+                  }}
+                >
+                  <Download size={16} />
+                  Download Extension ZIP (v1.0.0)
+                </a>
+              ) : (
+                <a
+                  href="https://github.com/kanu-priy/Context/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-primary landing-cta-lg"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Chrome size={16} />
+                  Install in Chrome (Release ZIP)
+                </a>
+              )}
               <button
                 type="button"
                 className="btn landing-cta-lg"
@@ -730,24 +749,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Preview Toolbar Popup
               </button>
             </div>
+            <p style={{ margin: '12px 0 0', fontSize: 12.5, color: 'var(--text-muted)' }}>
+              v1.0.0 · Manifest V3 · Free &amp; 100% local-first ·{' '}
+              <a
+                href="https://github.com/kanu-priy/Context"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'var(--accent)', textDecoration: 'underline' }}
+              >
+                Inspect source on GitHub
+              </a>
+            </p>
           </div>
 
           <ol className="install-steps-ol">
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>1</span>
-              <span>Unzip the Context release package (or run <code>npm run build</code>).</span>
+              <span>Click <strong>Download Extension ZIP (v1.0.0)</strong> and unzip it into a folder on your computer.</span>
             </li>
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>2</span>
-              <span>Open <code>chrome://extensions</code> and toggle <strong>Developer mode</strong> on.</span>
+              <span>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>) and toggle <strong>Developer mode</strong> on.</span>
             </li>
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>3</span>
-              <span>Click <strong>Load unpacked</strong> and select the extracted folder (<code>dist/</code>).</span>
+              <span>Click <strong>Load unpacked</strong> and select the unzipped folder containing <code>manifest.json</code>.</span>
             </li>
             <li className="install-step-li">
               <span className="step-num" style={{ marginTop: 0 }}>4</span>
-              <span>Pin <strong>Context</strong> to your toolbar to save, park &amp; resume real tabs.</span>
+              <span>Pin <strong>Context</strong> to your toolbar to group, save, park &amp; resume real browser tabs.</span>
             </li>
           </ol>
         </div>

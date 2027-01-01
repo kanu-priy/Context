@@ -34,6 +34,7 @@ function collectFiles(dir, baseDir = dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (dir === baseDir && entry.name === 'downloads') continue;
       out.push(...collectFiles(full, baseDir));
     } else if (entry.isFile()) {
       const rel = path.relative(baseDir, full).replace(/\\/g, '/');
@@ -155,6 +156,9 @@ function main() {
       const content = fs.readFileSync(f.full, 'utf8');
       if (content.includes('@vite/client') || content.includes('localhost:5173')) {
         throw new Error(`Development server reference leaked into production artifact: ${f.rel}`);
+      }
+      if (content.includes('/_vercel/insights')) {
+        throw new Error(`Hosted web analytics script leaked into Chrome extension package: ${f.rel}`);
       }
     }
   }

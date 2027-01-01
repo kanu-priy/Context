@@ -7,7 +7,7 @@ function vercelWebAnalyticsPlugin(): Plugin {
     name: 'vercel-web-analytics-web-only',
     transformIndexHtml(html, ctx) {
       // Only inject on hosted Vercel web builds; keep Chrome Extension MV3 ZIP strictly local & CSP-clean
-      if (!process.env.VERCEL) return html;
+      if (!process.env.VERCEL || process.env.CONTEXT_EXT_BUILD === '1') return html;
       const filename = ctx.filename.replace(/\\/g, '/');
       if (
         !filename.endsWith('/landing.html') &&
