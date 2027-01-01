@@ -396,7 +396,7 @@ const SaveWorkspaceModalForm: React.FC<Omit<SaveWorkspaceModalProps, 'open'>> = 
             {isMultiThread ? (
               <div className="field-group">
                 <span className="field-label">
-                  Included threads ({includedGroups.length} threads · {totalTabCount} tabs)
+                  Included threads ({includedGroups.length} thread{includedGroups.length === 1 ? '' : 's'} · {totalTabCount} tab{totalTabCount === 1 ? '' : 's'})
                 </span>
                 <div className="tab-list" style={{ maxHeight: 190, overflowY: 'auto' }}>
                   {includedGroups.map((g) => {

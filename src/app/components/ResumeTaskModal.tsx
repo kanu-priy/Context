@@ -1044,17 +1044,29 @@ const ResumeTaskModalInner: React.FC<{
                         <div style={{ color: 'var(--danger-text)', fontSize: 11.5 }}>{ft.message}</div>
                       </div>
                       {ft.url && (
-                        <button
-                          type="button"
-                          className="btn btn-xs"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(ft.url);
-                            showToast('Copied URL to clipboard');
-                          }}
-                        >
-                          <Copy size={11} />
-                          Copy URL
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <a
+                            href={ft.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-xs btn-primary"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            <ExternalLink size={11} />
+                            Open tab
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-xs"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(ft.url);
+                              showToast('Copied URL to clipboard');
+                            }}
+                          >
+                            <Copy size={11} />
+                            Copy URL
+                          </button>
+                        </div>
                       )}
                     </div>
                   ))}

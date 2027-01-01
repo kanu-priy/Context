@@ -82,11 +82,17 @@ const ContextShell: React.FC = () => {
           onSelectPalette={(p) => void updateSettings({ themePalette: p })}
           onToggleTheme={toggleTheme}
           onEnterApp={(targetView) => {
-            if (targetView) setActiveNav(targetView);
+            const view = targetView ?? 'current-tabs';
+            setActiveNav(view);
             if (!store.settings.onboardingCompleted) {
               void completeOnboarding(false);
             }
             setShowLandingInPreview(false);
+            try {
+              window.history.replaceState(null, '', `?view=${view}`);
+            } catch {
+              // ignore history errors
+            }
           }}
         />
       </MotionConfig>
@@ -142,7 +148,18 @@ const ContextShell: React.FC = () => {
           onCyclePalette={cyclePalette}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenSidePanel={() => void openSidePanel()}
-          onOpenLanding={runtimeMode === 'preview' ? () => setShowLandingInPreview(true) : undefined}
+          onOpenLanding={
+            runtimeMode === 'preview'
+              ? () => {
+                  setShowLandingInPreview(true);
+                  try {
+                    window.history.replaceState(null, '', './');
+                  } catch {
+                    // ignore history errors
+                  }
+                }
+              : undefined
+          }
         />
 
         <main className="main-content">

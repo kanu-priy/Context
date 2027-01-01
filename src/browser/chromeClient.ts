@@ -14,6 +14,34 @@ export class PermissionDeniedError extends Error {
   }
 }
 
+const previewParkedUrls = new Set<string>();
+
+export function reopenPreviewParkedTabs(urls: string[]): number {
+  if (isChromeExtensionContext()) return 0;
+  let restored = 0;
+  for (const url of urls) {
+    if (url && previewParkedUrls.delete(normalizeUrlForComparison(url))) {
+      restored += 1;
+    }
+  }
+  return restored;
+}
+
+export function syncPreviewParkedOperations(
+  parkOperations: Array<{ status: string; tabs: Array<{ url: string }> }>
+): void {
+  if (isChromeExtensionContext()) return;
+  previewParkedUrls.clear();
+  for (const op of parkOperations) {
+    if (op.status !== 'committed') continue;
+    for (const t of op.tabs) {
+      if (t.url) {
+        previewParkedUrls.add(normalizeUrlForComparison(t.url));
+      }
+    }
+  }
+}
+
 export interface QueryCurrentTabsOptions {
   includeIncognito?: boolean;
   includeContextSurface?: boolean;
@@ -185,9 +213,12 @@ export async function queryCurrentTabs(
   tabs: LiveTab[];
 }> {
   if (!isChromeExtensionContext()) {
+    const simulated = getSimulatedPreviewTabs(excludedDomains).filter(
+      (t) => !previewParkedUrls.has(normalizeUrlForComparison(t.url))
+    );
     return {
       mode: 'preview',
-      tabs: getSimulatedPreviewTabs(excludedDomains)
+      tabs: simulated
     };
   }
 
@@ -343,7 +374,16 @@ export async function focusLiveChromeTab(chromeTabId: number, windowId?: number)
  * Never closes restricted tabs or Context's own extension tab.
  */
 export async function closeSpecificLiveTabs(tabs: LiveTab[]): Promise<number> {
-  if (!isChromeExtensionContext()) return 0;
+  if (!isChromeExtensionContext()) {
+    let closed = 0;
+    for (const t of tabs) {
+      if (!t.isRestricted && !t.isInternal && t.url) {
+        previewParkedUrls.add(normalizeUrlForComparison(t.url));
+        closed += 1;
+      }
+    }
+    return closed;
+  }
   const ids = tabs
     .filter((t) => !t.isRestricted && !t.isInternal && typeof t.chromeTabId === 'number')
     .map((t) => t.chromeTabId as number);

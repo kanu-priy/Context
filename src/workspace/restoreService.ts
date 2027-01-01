@@ -16,7 +16,7 @@ import {
   SavedTab,
   Workspace
 } from '../app/types';
-import { isChromeExtensionContext } from '../browser/chromeClient';
+import { isChromeExtensionContext, reopenPreviewParkedTabs } from '../browser/chromeClient';
 import { createId } from '../utils/id';
 import {
   extractDomain,
@@ -499,10 +499,14 @@ export async function executeJournaledRestore(
 
       // Preview mode fallback (non-extension web preview)
       if (!isChromeExtensionContext()) {
-        const win = previewPopupBlocked
-          ? null
-          : window.open(urlCheck.normalizedUrl, '_blank', 'noopener,noreferrer');
+        // Avoid 'noopener' in windowFeatures because HTML spec mandates returning null when set
+        const win = previewPopupBlocked ? null : window.open(urlCheck.normalizedUrl, '_blank');
         if (win) {
+          try {
+            win.opener = null;
+          } catch {
+            // Cross-origin window opener assignment may throw safely
+          }
           currentRun.createdTabIds.push({
             savedTabId: tab.id,
             browserTabId: 9000 + i,
@@ -522,7 +526,8 @@ export async function executeJournaledRestore(
             title: tab.title,
             url: urlCheck.normalizedUrl,
             errorCode: 'POPUP_BLOCKED',
-            message: 'Browser popup blocker prevented opening additional tabs in web preview.'
+            message:
+              'Browser popup limit allows one tab per click in web preview—use Open tab or install the Chrome extension for full multi-tab restoration.'
           });
         }
         await persistProgress(currentRun);
@@ -746,7 +751,12 @@ export async function executeJournaledRestore(
         return {
           ...entry,
           status: 'unavailable' as const,
-          note: 'Opened cleanly; native Chrome Tab Groups unavailable in this runtime.'
+          note:
+            entry.openedCount === 0
+              ? 'No tabs could open automatically in this preview; use Open tab below or install the extension.'
+              : !isChromeExtensionContext()
+                ? `${entry.openedCount}/${entry.expectedCount} opened in preview; install extension for full window + Tab Groups.`
+                : 'Opened cleanly; native Chrome Tab Groups unavailable in this runtime.'
         };
       }
       const groupableExpected = Math.max(0, entry.openedCount - entry.pinnedCount);
@@ -1140,17 +1150,13 @@ export async function undoParkOperation(parkOp: ParkOperation): Promise<UndoPark
     }
 
     if (!isChromeExtensionContext()) {
-      let opened = 0;
-      for (const item of validItems) {
-        const win = window.open(item.check.normalizedUrl, '_blank', 'noopener,noreferrer');
-        if (win) opened += 1;
-      }
+      reopenPreviewParkedTabs(validItems.map((item) => item.snap.url));
       return {
-        ok: opened > 0,
-        reopenedCount: opened,
+        ok: true,
+        reopenedCount: validItems.length,
         skippedDuplicateCount: 0,
-        replacementWindowUsed: true,
-        message: `Reopened ${opened} parked tab(s) in preview.`
+        replacementWindowUsed: false,
+        message: `Restored ${validItems.length} parked tab(s) back to Live Desk preview.`
       };
     }
 

@@ -929,7 +929,7 @@ export const SettingsPage: React.FC = () => {
             </a>
             <a
               className="btn btn-sm"
-              href="./privacy.html"
+              href={typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? './privacy' : './privacy.html'}
               target="_blank"
               rel="noopener noreferrer"
             >

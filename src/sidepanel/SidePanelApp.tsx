@@ -222,7 +222,7 @@ export const SidePanelApp: React.FC = () => {
             if (isChromeExtensionContext()) {
               void openFullWorkspaceApp();
             } else {
-              window.open('./index.html?view=current-tabs', '_blank');
+              window.open('./?view=current-tabs', '_blank');
             }
           }}
         >

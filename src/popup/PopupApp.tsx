@@ -131,7 +131,7 @@ export const PopupApp: React.FC = () => {
       await openFullWorkspaceApp(query);
       window.close();
     } else {
-      window.location.href = `./index.html${query}`;
+      window.location.href = `./${query || '?view=current-tabs'}`;
     }
   };
 
@@ -280,7 +280,7 @@ export const PopupApp: React.FC = () => {
       await openSidePanelForActiveWindow();
       window.close();
     } else {
-      window.open('./sidepanel.html', '_blank');
+      window.open('./sidepanel', '_blank');
     }
   };
 

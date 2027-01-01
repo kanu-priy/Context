@@ -14,6 +14,24 @@
   gap: 12px;
 }
 
+@media (min-width: 500px) {
+  .popup-body {
+    width: auto;
+    min-height: 100vh;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 32px 16px;
+  }
+  .popup-wrap {
+    width: 392px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+  }
+}
+
 .popup-header {
   display: flex;
   align-items: center;

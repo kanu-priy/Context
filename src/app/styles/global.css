@@ -1719,7 +1719,7 @@ a:focus-visible {
 .toast {
   position: fixed;
   right: 24px;
-  bottom: 24px;
+  top: 20px;
   background: var(--accent);
   color: var(--accent-text);
   padding: 10px 16px;

@@ -34,7 +34,8 @@ import {
   openSidePanelForActiveWindow,
   PermissionDeniedError,
   queryCurrentTabs,
-  requestTabsPermission
+  requestTabsPermission,
+  syncPreviewParkedOperations
 } from '../../browser/chromeClient';
 import { LiveTabInventory } from '../../browser/inventoryStore';
 import {
@@ -386,6 +387,8 @@ export const ContextAppProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ) {
           setActiveNavState(targetNav);
         }
+
+        syncPreviewParkedOperations(loaded.parkOperations);
 
         if (!loaded.settings.discoveryPaused) {
           await refreshLiveTabs(loaded.settings.excludedDomains, loaded.settings);

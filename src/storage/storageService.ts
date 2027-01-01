@@ -129,7 +129,23 @@ export async function loadStore(): Promise<ContextStore> {
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyStore();
+    if (!raw) {
+      const fresh = createEmptyStore();
+      const cachedPalette = window.localStorage.getItem(PALETTE_CACHE_KEY);
+      const cachedMode = window.localStorage.getItem(MODE_CACHE_KEY);
+      if (
+        cachedPalette === 'studio' ||
+        cachedPalette === 'orbit' ||
+        cachedPalette === 'greenhouse' ||
+        cachedPalette === 'archive'
+      ) {
+        fresh.settings.themePalette = cachedPalette;
+      }
+      if (cachedMode === 'dark' || cachedMode === 'light') {
+        fresh.settings.theme = cachedMode;
+      }
+      return fresh;
+    }
     const migrated = migrateAndValidateStore(JSON.parse(raw));
     cacheThemeForBoot(migrated.settings.themePalette, migrated.settings.theme);
     return migrated;

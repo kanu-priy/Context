@@ -74,6 +74,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onToggleTheme,
   onEnterApp
 }) => {
+  const isHostedWeb = typeof window !== 'undefined' && window.location.protocol.startsWith('http');
   const [localPalette, setLocalPalette] = useState<ThemePalette>(palette);
   const effectivePalette = onSelectPalette ? palette : localPalette;
   const cycleLandingPalette = () => {
@@ -201,8 +202,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
 
               <a href="#install" className="btn landing-cta-lg" style={{ textDecoration: 'none' }}>
-                <Chrome size={16} />
-                Install in Chrome
+                <Download size={16} />
+                Download Extension
               </a>
             </div>
 
@@ -703,18 +704,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Works on Google Chrome and Microsoft Edge. Download the free local-first extension ZIP, unzip it, and load it—no signup, no account needed.
             </p>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              {typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? (
+              {isHostedWeb ? (
                 <a
                   href="./downloads/context-extension-v1.0.0.zip"
                   download="context-extension-v1.0.0.zip"
                   className="btn btn-primary landing-cta-lg"
                   style={{ textDecoration: 'none' }}
-                  onClick={() => {
-                    (window as Window & { va?: (action: string, name: string) => void }).va?.(
-                      'event',
-                      'download_extension_zip'
-                    );
-                  }}
                 >
                   <Download size={16} />
                   Download Extension ZIP (v1.0.0)
@@ -743,7 +738,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 type="button"
                 className="btn landing-cta-lg"
                 onClick={() => {
-                  window.open('./popup.html', '_blank', 'noopener,noreferrer');
+                  window.open(isHostedWeb ? './popup' : './popup.html', '_blank', 'noopener,noreferrer');
                 }}
               >
                 Preview Toolbar Popup
@@ -791,7 +786,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
           <span>Local-first Manifest V3 · Zero cloud tracking</span>
-          <a href="./privacy.html" style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
+          <a href={isHostedWeb ? './privacy' : './privacy.html'} style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
             Privacy Policy
           </a>
           <a
